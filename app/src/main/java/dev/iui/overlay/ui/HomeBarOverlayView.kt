@@ -1,0 +1,232 @@
+package dev.iui.overlay.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RuntimeShader
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import kotlin.math.tanh
+
+/**
+ * Interactive bottom Home Indicator bar proportioned after iPhone 14.
+ *
+ * - Smoothly adapts between light and dark Liquid Glass tint via [setLightBackground].
+ * - Elastic upward drag tracks finger and triggers Android HOME past threshold.
+ * - Choreographer loop sleeps automatically once settled (0% idle CPU).
+ */
+class HomeBarOverlayView(
+    context: Context,
+    private val pillWidthPx: Float,
+    private val pillHeightPx: Float,
+    private val restingBottomMarginPx: Float,
+    private val onTriggerHome: () -> Unit
+) : View(context), Choreographer.FrameCallback {
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float): Float = v * density
+
+    private val shader = RuntimeShader(LiquidGlassShaders.LIQUID_GLASS_HOME_BAR_AGSL)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.shader = this@HomeBarOverlayView.shader
+    }
+
+    private val choreographer = Choreographer.getInstance()
+    private var loopRunning = false
+    private var lastFrameNanos = 0L
+
+    private val darkBarAmount = SpringValue(0f, stiffness = 240f, dampingRatio = 0.92f)
+    private val alpha = SpringValue(1f, stiffness = 300f, dampingRatio = 0.92f)
+    private val liftY = SpringValue(0f, stiffness = 460f, dampingRatio = 0.72f, epsilon = 0.1f)
+    private val stretchScaleX = SpringValue(1f, stiffness = 420f, dampingRatio = 0.76f)
+    private val dragGlow = SpringValue(0f, stiffness = 340f, dampingRatio = 0.88f)
+
+    private var downY = 0f
+    private var isDragging = false
+    private var velocityTracker: VelocityTracker? = null
+
+    init {
+        isClickable = true
+        isFocusable = false
+        setWillNotDraw(false)
+    }
+
+    fun snapLightBackground(isLightBg: Boolean) {
+        darkBarAmount.snapTo(if (isLightBg) 1f else 0f)
+        invalidate()
+    }
+
+    fun setLightBackground(isLightBg: Boolean) {
+        darkBarAmount.target = if (isLightBg) 1f else 0f
+        ensureLoopRunning()
+    }
+
+    fun setBarVisible(visible: Boolean) {
+        alpha.target = if (visible) 1f else 0f
+        if (!visible) {
+            isDragging = false
+            liftY.target = 0f
+            stretchScaleX.target = 1f
+            dragGlow.target = 0f
+        }
+        ensureLoopRunning()
+    }
+
+    fun hideImmediately() {
+        isDragging = false
+        releaseVelocityTracker()
+        alpha.snapTo(0f)
+        liftY.snapTo(0f)
+        stretchScaleX.snapTo(1f)
+        dragGlow.snapTo(0f)
+        stopLoop()
+        invalidate()
+    }
+
+    fun destroy() {
+        releaseVelocityTracker()
+        stopLoop()
+    }
+
+    private fun ensureLoopRunning() {
+        if (!loopRunning && isAttachedToWindow) {
+            loopRunning = true
+            lastFrameNanos = 0L
+            choreographer.postFrameCallback(this)
+        }
+    }
+
+    private fun stopLoop() {
+        if (loopRunning) {
+            loopRunning = false
+            choreographer.removeFrameCallback(this)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ensureLoopRunning()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopLoop()
+        super.onDetachedFromWindow()
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!loopRunning) return
+
+        val dt = if (lastFrameNanos == 0L) {
+            1f / 60f
+        } else {
+            ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.032f)
+        }
+        lastFrameNanos = frameTimeNanos
+
+        var moving = false
+        moving = darkBarAmount.step(dt) || moving
+        moving = alpha.step(dt) || moving
+        moving = liftY.step(dt) || moving
+        moving = stretchScaleX.step(dt) || moving
+        moving = dragGlow.step(dt) || moving
+
+        invalidate()
+
+        if (moving) {
+            choreographer.postFrameCallback(this)
+        } else {
+            loopRunning = false
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val currentAlpha = alpha.value
+        if (currentAlpha <= 0.004f || width <= 0 || height <= 0) return
+
+        val w = pillWidthPx * stretchScaleX.value
+        val h = pillHeightPx
+        val centerX = width * 0.5f
+        val centerY = height - restingBottomMarginPx - h * 0.5f - liftY.value
+
+        shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
+        shader.setFloatUniform("uCapsuleCenter", centerX, centerY)
+        shader.setFloatUniform("uCapsuleSize", w, h)
+        shader.setFloatUniform("uDarkBarAmount", darkBarAmount.value.coerceIn(0f, 1f))
+        shader.setFloatUniform("uAlpha", currentAlpha.coerceIn(0f, 1f))
+        shader.setFloatUniform("uDragGlow", dragGlow.value.coerceIn(0f, 1f))
+
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (alpha.target < 0.5f) return false
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downY = event.rawY
+                isDragging = true
+                releaseVelocityTracker()
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                stretchScaleX.target = 1.045f
+                dragGlow.target = 0.7f
+                ensureLoopRunning()
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!isDragging) return false
+                velocityTracker?.addMovement(event)
+                val pullPx = (downY - event.rawY).coerceAtLeast(0f)
+                val maxLift = dp(26f)
+                val easedLift = maxLift * tanh((pullPx / dp(42f)).toDouble()).toFloat()
+                liftY.target = easedLift
+                stretchScaleX.target = 1.045f + (easedLift / maxLift) * 0.06f
+                dragGlow.target = 0.7f + (easedLift / maxLift) * 0.3f
+                ensureLoopRunning()
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (!isDragging) return false
+                velocityTracker?.addMovement(event)
+                velocityTracker?.computeCurrentVelocity(1000)
+                val upwardVelocity = -(velocityTracker?.yVelocity ?: 0f)
+                val pullPx = (downY - event.rawY).coerceAtLeast(0f)
+
+                val shouldGoHome = pullPx >= dp(18f) || (pullPx >= dp(8f) && upwardVelocity >= dp(580f))
+                if (shouldGoHome) {
+                    liftY.impulse(dp(120f))
+                    onTriggerHome()
+                }
+
+                endDrag()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                if (!isDragging) return false
+                endDrag()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun endDrag() {
+        isDragging = false
+        releaseVelocityTracker()
+        liftY.target = 0f
+        stretchScaleX.target = 1f
+        dragGlow.target = 0f
+        ensureLoopRunning()
+    }
+
+    private fun releaseVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+}

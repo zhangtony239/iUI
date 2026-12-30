@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iUI</string>
+    <string name="accessibility_service_description">提供液态玻璃风格的底部小白条与音量调节悬浮层；前台为 iDroid (dev.idroid.panel) 时自动静默。</string>
+    <string name="shortcut_settings_short">设置</string>
+    <string name="shortcut_settings_long">iUI 设置与关于</string>
+    <string name="perm_title">启用 iUI</string>
+    <string name="perm_subtitle">仅需以下两项权限，完成后自动退出并在后台运行</string>
+    <string name="perm_overlay">悬浮窗权限</string>
+    <string name="perm_overlay_desc">用于显示底部小白条、液态玻璃音量条与边缘遮罩</string>
+    <string name="perm_accessibility">无障碍服务</string>
+    <string name="perm_accessibility_desc">用于劫持音量键、执行返回桌面手势、识别 iDroid 静默及低频黑白反色</string>
+    <string name="status_granted">已开启</string>
+    <string name="status_missing">去开启</string>
+    <string name="settings_about_title">关于</string>
+    <string name="settings_about_tagline">iOS 27 Liquid Glass 风味全局 UI 层\n与 iDroid (dev.idroid.panel) 配合使用</string>
+</resources>
