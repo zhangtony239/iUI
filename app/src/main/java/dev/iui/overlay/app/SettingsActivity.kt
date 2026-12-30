@@ -6,7 +6,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -107,15 +111,13 @@ class SettingsActivity : Activity() {
         actionsCard.addView(buildActionLink("管理悬浮窗权限", primaryText) {
             PermissionsHelper.openOverlaySettings(this)
         })
-        actionsCard.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
-                topMargin = dp(10)
-                bottomMargin = dp(10)
-            }
-            setBackgroundColor(if (isNight) Color.parseColor("#22FFFFFF") else Color.parseColor("#14000000"))
-        })
+        actionsCard.addView(divider(isNight))
         actionsCard.addView(buildActionLink("管理无障碍服务", primaryText) {
             PermissionsHelper.openAccessibilitySettings(this)
+        })
+        actionsCard.addView(divider(isNight))
+        actionsCard.addView(buildActionLink("测试马达震动（Primitive / Tick / OneShot）", accent) { anchor ->
+            runHapticDiagnostic(anchor)
         })
         container.addView(actionsCard)
 
@@ -140,12 +142,51 @@ class SettingsActivity : Activity() {
         val lum = String.format(Locale.US, "%.2f", IUIAccessibilityService.lastLuminance)
         val barStyle = if (IUIAccessibilityService.isLightBackground) "深色条（浅底）" else "浅色条（深底）"
 
+        val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator
+        val hasVib = vib?.hasVibrator() == true
+        val hasAmp = vib?.hasAmplitudeControl() == true
+        val hasTickPrim = vib?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+
         statusTextView?.text = buildString {
             appendLine("悬浮窗权限：${if (overlayOk) "已授权" else "未授权"}")
             appendLine("无障碍服务：${if (a11yOk) "已开启" else "未开启"}（运行中：${if (running) "是" else "否"}）")
             appendLine("当前前台包：$pkg")
             appendLine("iDroid 静默：${if (silenced) "静默中" else "接管中"}")
-            append("小白条反色：$barStyle（亮度 $lum）")
+            appendLine("小白条反色：$barStyle（亮度 $lum）")
+            append("马达能力：vib=$hasVib amp=$hasAmp primTick=$hasTickPrim")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun runHapticDiagnostic(anchor: View) {
+        val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator
+        val attrs = VibrationAttributes.Builder()
+            .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
+            .build()
+        anchor.performHapticFeedback(
+            HapticFeedbackConstants.CLOCK_TICK,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
+        if (vib != null && vib.hasVibrator()) {
+            val hasPrim = vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            val effect = if (hasPrim) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
+                    .compose()
+            } else {
+                VibrationEffect.createOneShot(18L, 240)
+            }
+            runCatching { vib.vibrate(effect, attrs) }
+        }
+    }
+
+    private fun divider(isNight: Boolean): View {
+        return View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(10)
+            }
+            setBackgroundColor(if (isNight) Color.parseColor("#22FFFFFF") else Color.parseColor("#14000000"))
         }
     }
 
@@ -160,14 +201,14 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun buildActionLink(label: String, textColor: Int, onClick: () -> Unit): TextView {
+    private fun buildActionLink(label: String, textColor: Int, onClick: (View) -> Unit): TextView {
         return TextView(this).apply {
             text = label
             textSize = 15f
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(textColor)
             setPadding(0, dp(4), 0, dp(4))
-            setOnClickListener { onClick() }
+            setOnClickListener { view -> onClick(view) }
         }
     }
 

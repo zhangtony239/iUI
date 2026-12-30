@@ -142,6 +142,9 @@ class IUIAccessibilityService : AccessibilityService() {
                 }
             }
         )
+        volumeController.windowHapticFallback = { isBoundary ->
+            overlayManager.performWindowHaptic(isBoundary)
+        }
 
         foregroundMonitor = ForegroundMonitor(
             service = this,

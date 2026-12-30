@@ -21,11 +21,17 @@ class VolumeHudOverlayView(
     context: Context,
     wideWidthPx: Float,
     narrowWidthPx: Float,
+    overshootWidthPx: Float,
     dragWidthPx: Float,
     baseHeightPx: Float,
-    restMarginLeftPx: Float,
+    wideCenterX: Float,
+    narrowCenterX: Float,
+    dragCenterX: Float,
+    overshootOffsetYPx: Float,
     maskMaxDepthPx: Float,
-    private val onMaskTargetChanged: (depthPx: Float, intensity: Float) -> Unit,
+    maskOffsetUpYPx: Float,
+    maskOffsetDownYPx: Float,
+    private val onMaskTargetChanged: (depthPx: Float, intensity: Float, offsetY: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit,
     private val onDragStart: () -> Unit,
     private val onDragRatio: (rawRatio: Float) -> Unit,
@@ -61,10 +67,16 @@ class VolumeHudOverlayView(
         density = density,
         wideWidthPx = wideWidthPx,
         narrowWidthPx = narrowWidthPx,
+        overshootWidthPx = overshootWidthPx,
         dragWidthPx = dragWidthPx,
         baseHeightPxValue = baseHeightPx,
-        restMarginLeftPxValue = restMarginLeftPx,
+        wideCenterX = wideCenterX,
+        narrowCenterX = narrowCenterX,
+        dragCenterX = dragCenterX,
+        overshootOffsetYPx = overshootOffsetYPx,
         maskMaxDepthPx = maskMaxDepthPx,
+        maskOffsetUpYPx = maskOffsetUpYPx,
+        maskOffsetDownYPx = maskOffsetDownYPx,
         onWakeLoop = { ensureLoopRunning() },
         onMaskTargetChanged = onMaskTargetChanged,
         onTouchabilityChanged = onTouchabilityChanged
@@ -143,7 +155,7 @@ class VolumeHudOverlayView(
 
         val w = stateMachine.widthPx.value.coerceAtLeast(2f)
         val h = stateMachine.heightPx.value.coerceAtLeast(16f)
-        val centerX = stateMachine.offsetX.value + w * 0.5f
+        val centerX = stateMachine.centerX.value
         val centerY = height * 0.5f + stateMachine.offsetY.value
         val fillRatio = stateMachine.fill.value.coerceIn(0f, 1f)
 
@@ -249,7 +261,7 @@ class VolumeHudOverlayView(
         val baseH = stateMachine.baseHeightPx()
         val trackTop = (height - baseH) * 0.5f
         val trackBottom = trackTop + baseH
-        val hitRight = stateMachine.restMarginLeftPx() + stateMachine.maxWidthPx() + dp(18f)
+        val hitRight = stateMachine.dragRightBoundPx()
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

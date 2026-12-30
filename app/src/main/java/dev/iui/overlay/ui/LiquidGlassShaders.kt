@@ -155,7 +155,7 @@ object LiquidGlassShaders {
 
         half4 main(float2 fragCoord) {
             float ay = abs(fragCoord.y - uCenterY);
-            float flatHalf = uHalfHeight * 0.56;
+            float flatHalf = uHalfHeight * 0.60;
             float shoulder = max(uHalfHeight - flatHalf, 1.0);
             float t = clamp((ay - flatHalf) / shoulder, 0.0, 1.0);
             // Quintic smootherstep for silky C2 flat-plateau-to-bezel transition

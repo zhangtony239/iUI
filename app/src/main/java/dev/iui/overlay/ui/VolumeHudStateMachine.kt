@@ -4,30 +4,33 @@ import android.os.Handler
 import android.os.Looper
 
 /**
- * State machine & spring targets faithfully modeling iOS volume HUD physics,
- * proportioned from the real screen dimensions (matching iPhone 14 layout):
+ * Pixel-calibrated iOS volume HUD state machine & damped spring physics:
  *
- * - First press from HIDDEN -> pops into WIDE (~11.6% screen width) capsule.
- * - Subsequent press before auto-retract (~2s) -> shrinks to NARROW pill (~2.6% width).
- * - Volume Down tap/hold -> momentary shrink/compress; sustained hold reveals
- *   the subtle flat recessed black left-edge mask.
- * - Volume Up tap/hold -> momentary slight expand; sustained hold reveals
- *   the subtle flat recessed black left-edge mask.
- * - Overshoot at 0% (Down) or 100% (Up) -> stretches/pokes vertically past end
- *   while becoming thinnest (volume-preserving squash & stretch).
- * - Direct touch drag -> widens smoothly, tracks ratio 0..1 with rubber-band.
- * - Auto-retract after 2s idle.
+ * - Center-aligned transitions: WIDE (centerX ≈ 0.085*W), NARROW & OVERSHOOT
+ *   (centerX ≈ 0.0367*W) so thinning squeezes symmetrically around its centerline.
+ * - First press from HIDDEN -> WIDE capsule.
+ * - Subsequent press before ~2s retract -> morphs to NARROW pill.
+ * - Volume Up / Down hold -> reveals a short flat recessed black mask centered
+ *   over the corresponding physical button (`maskOffsetUpY` / `maskOffsetDownY`).
+ * - Overshoot at 0% / 100% -> weighted, viscous squeeze down to 0.0115*W and
+ *   vertical stretch to 1.18*H (matching real iOS screenshots).
  */
 class VolumeHudStateMachine(
     private val density: Float,
     private val wideWidthPx: Float,
     private val narrowWidthPx: Float,
+    private val overshootWidthPx: Float,
     private val dragWidthPx: Float,
     private val baseHeightPxValue: Float,
-    private val restMarginLeftPxValue: Float,
+    private val wideCenterX: Float,
+    private val narrowCenterX: Float,
+    private val dragCenterX: Float,
+    private val overshootOffsetYPx: Float,
     private val maskMaxDepthPx: Float,
+    private val maskOffsetUpYPx: Float,
+    private val maskOffsetDownYPx: Float,
     private val onWakeLoop: () -> Unit,
-    private val onMaskTargetChanged: (depthPx: Float, intensity: Float) -> Unit,
+    private val onMaskTargetChanged: (depthPx: Float, intensity: Float, offsetY: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit
 ) {
     enum class Mode {
@@ -39,12 +42,11 @@ class VolumeHudStateMachine(
 
     companion object {
         private const val AUTO_HIDE_DELAY_MS = 2000L
-        private const val OVERSHOOT_OFFSET_Y_DP = 13f
     }
 
     private fun dp(v: Float): Float = v * density
 
-    private val hiddenOffsetX = -(wideWidthPx + dp(18f))
+    private val hiddenCenterX = -(wideWidthPx * 0.65f + dp(12f))
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { hide() }
@@ -56,19 +58,20 @@ class VolumeHudStateMachine(
     private var holdingIsUp: Boolean = false
     private var hitBoundaryNow: Boolean = false
 
-    val widthPx = SpringValue(wideWidthPx, stiffness = 460f, dampingRatio = 0.78f)
-    val heightPx = SpringValue(baseHeightPxValue, stiffness = 440f, dampingRatio = 0.76f)
-    val offsetX = SpringValue(hiddenOffsetX, stiffness = 420f, dampingRatio = 0.80f)
-    val offsetY = SpringValue(0f, stiffness = 480f, dampingRatio = 0.68f)
-    val fill = SpringValue(0.5f, stiffness = 520f, dampingRatio = 0.86f)
-    val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.92f)
-    val highlight = SpringValue(0f, stiffness = 320f, dampingRatio = 0.85f)
+    // Weighted, viscous springs (lower stiffness + higher damping = dense glass feel)
+    val widthPx = SpringValue(wideWidthPx, stiffness = 285f, dampingRatio = 0.88f)
+    val heightPx = SpringValue(baseHeightPxValue, stiffness = 250f, dampingRatio = 0.88f)
+    val centerX = SpringValue(hiddenCenterX, stiffness = 295f, dampingRatio = 0.89f)
+    val offsetY = SpringValue(0f, stiffness = 240f, dampingRatio = 0.87f)
+    val fill = SpringValue(0.5f, stiffness = 360f, dampingRatio = 0.92f)
+    val alpha = SpringValue(0f, stiffness = 260f, dampingRatio = 0.94f)
+    val highlight = SpringValue(0f, stiffness = 260f, dampingRatio = 0.90f)
 
     fun baseHeightPx(): Float = baseHeightPxValue
     fun wideWidthPx(): Float = wideWidthPx
     fun narrowWidthPx(): Float = narrowWidthPx
     fun maxWidthPx(): Float = dragWidthPx
-    fun restMarginLeftPx(): Float = restMarginLeftPxValue
+    fun dragRightBoundPx(): Float = dragCenterX + dragWidthPx * 0.5f + dp(18f)
 
     fun onVolumeStep(
         isUp: Boolean,
@@ -93,8 +96,8 @@ class VolumeHudStateMachine(
         }
 
         hitBoundaryNow = hitBoundary
-        highlight.target = if (isHoldRepeat) 0.55f else 0.85f
-        highlight.impulse(if (isUp) 2.2f else 1.4f)
+        highlight.target = if (isHoldRepeat) 0.50f else 0.78f
+        highlight.impulse(if (isUp) 1.4f else 0.9f)
 
         applyGeometryTargets(
             isUp = isUp,
@@ -104,8 +107,6 @@ class VolumeHudStateMachine(
         )
 
         alpha.target = 1f
-        offsetX.target = restMarginLeftPxValue
-
         scheduleAutoHide()
         onWakeLoop()
     }
@@ -114,7 +115,8 @@ class VolumeHudStateMachine(
         if (mode == Mode.HIDDEN) return
         isHolding = true
         holdingIsUp = isUp
-        onMaskTargetChanged(maskMaxDepthPx, 1f)
+        val targetMaskY = if (isUp) maskOffsetUpYPx else maskOffsetDownYPx
+        onMaskTargetChanged(maskMaxDepthPx, 1f, targetMaskY)
         applyGeometryTargets(
             isUp = isUp,
             isPressed = true,
@@ -128,11 +130,12 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
-        onMaskTargetChanged(0f, 0f)
+        onMaskTargetChanged(0f, 0f, if (isUp) maskOffsetUpYPx else maskOffsetDownYPx)
         highlight.target = 0f
 
         if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
             widthPx.target = currentBaseWidthPx()
+            centerX.target = currentBaseCenterX()
             heightPx.target = baseHeightPxValue
             offsetY.target = 0f
             scheduleAutoHide()
@@ -145,11 +148,11 @@ class VolumeHudStateMachine(
         mode = Mode.DRAGGING
         onTouchabilityChanged(true)
         alpha.target = 1f
-        offsetX.target = restMarginLeftPxValue + dp(2f)
+        centerX.target = dragCenterX
         widthPx.target = dragWidthPx
         heightPx.target = baseHeightPxValue * 1.03f
-        highlight.target = 0.7f
-        onMaskTargetChanged(0f, 0f)
+        highlight.target = 0.65f
+        onMaskTargetChanged(0f, 0f, 0f)
         onWakeLoop()
     }
 
@@ -158,20 +161,25 @@ class VolumeHudStateMachine(
         when {
             rawRatio < 0f -> {
                 val over = (-rawRatio).coerceAtMost(0.35f)
-                offsetY.target = dp(OVERSHOOT_OFFSET_Y_DP) * (over / 0.35f)
-                heightPx.target = baseHeightPxValue * (1.03f + over * 0.22f)
-                widthPx.target = dragWidthPx * (1f - over * 0.55f)
+                val f = over / 0.35f
+                offsetY.target = overshootOffsetYPx * f
+                heightPx.target = baseHeightPxValue * (1.03f + 0.14f * f)
+                widthPx.target = dragWidthPx + (overshootWidthPx - dragWidthPx) * f * 0.72f
+                centerX.target = dragCenterX + (narrowCenterX - dragCenterX) * f * 0.72f
             }
             rawRatio > 1f -> {
                 val over = (rawRatio - 1f).coerceAtMost(0.35f)
-                offsetY.target = -dp(OVERSHOOT_OFFSET_Y_DP) * (over / 0.35f)
-                heightPx.target = baseHeightPxValue * (1.03f + over * 0.22f)
-                widthPx.target = dragWidthPx * (1f - over * 0.55f)
+                val f = over / 0.35f
+                offsetY.target = -overshootOffsetYPx * f
+                heightPx.target = baseHeightPxValue * (1.03f + 0.14f * f)
+                widthPx.target = dragWidthPx + (overshootWidthPx - dragWidthPx) * f * 0.72f
+                centerX.target = dragCenterX + (narrowCenterX - dragCenterX) * f * 0.72f
             }
             else -> {
                 offsetY.target = 0f
                 heightPx.target = baseHeightPxValue * 1.03f
                 widthPx.target = dragWidthPx
+                centerX.target = dragCenterX
             }
         }
         onWakeLoop()
@@ -181,8 +189,8 @@ class VolumeHudStateMachine(
         if (mode == Mode.DRAGGING) {
             mode = Mode.WIDE
             widthPx.target = wideWidthPx
+            centerX.target = wideCenterX
             heightPx.target = baseHeightPxValue
-            offsetX.target = restMarginLeftPxValue
             offsetY.target = 0f
             highlight.target = 0f
             scheduleAutoHide()
@@ -197,11 +205,11 @@ class VolumeHudStateMachine(
         mode = Mode.HIDDEN
         alpha.target = 0f
         highlight.target = 0f
-        offsetX.target = hiddenOffsetX
+        centerX.target = hiddenCenterX
         offsetY.target = 0f
         heightPx.target = baseHeightPxValue * 0.94f
         widthPx.target = narrowWidthPx
-        onMaskTargetChanged(0f, 0f)
+        onMaskTargetChanged(0f, 0f, 0f)
         onTouchabilityChanged(false)
         onWakeLoop()
     }
@@ -213,11 +221,11 @@ class VolumeHudStateMachine(
         mode = Mode.HIDDEN
         alpha.snapTo(0f)
         highlight.snapTo(0f)
-        offsetX.snapTo(hiddenOffsetX)
+        centerX.snapTo(hiddenCenterX)
         offsetY.snapTo(0f)
         widthPx.snapTo(wideWidthPx)
         heightPx.snapTo(baseHeightPxValue)
-        onMaskTargetChanged(0f, 0f)
+        onMaskTargetChanged(0f, 0f, 0f)
         onTouchabilityChanged(false)
     }
 
@@ -225,7 +233,7 @@ class VolumeHudStateMachine(
         var moving = false
         moving = widthPx.step(dtSeconds) || moving
         moving = heightPx.step(dtSeconds) || moving
-        moving = offsetX.step(dtSeconds) || moving
+        moving = centerX.step(dtSeconds) || moving
         moving = offsetY.step(dtSeconds) || moving
         moving = fill.step(dtSeconds) || moving
         moving = alpha.step(dtSeconds) || moving
@@ -246,6 +254,15 @@ class VolumeHudStateMachine(
         }
     }
 
+    private fun currentBaseCenterX(): Float {
+        return when (mode) {
+            Mode.WIDE -> wideCenterX
+            Mode.NARROW -> narrowCenterX
+            Mode.DRAGGING -> dragCenterX
+            Mode.HIDDEN -> wideCenterX
+        }
+    }
+
     private fun applyGeometryTargets(
         isUp: Boolean,
         isPressed: Boolean,
@@ -253,20 +270,23 @@ class VolumeHudStateMachine(
         impulseTap: Boolean
     ) {
         val baseW = currentBaseWidthPx()
+        val baseCX = currentBaseCenterX()
         val baseH = baseHeightPxValue
 
         if (hitBoundary) {
-            // Rubber-band poke at 0% (Down) or 100% (Up): thinnest width + stretch past end
-            widthPx.target = narrowWidthPx * 0.68f
-            heightPx.target = baseH * 1.09f
-            offsetY.target = if (isUp) -dp(OVERSHOOT_OFFSET_Y_DP) else dp(OVERSHOOT_OFFSET_Y_DP)
+            // Symmetrical center-aligned squeeze down to ultra-thin iOS overshoot pill
+            widthPx.target = overshootWidthPx
+            centerX.target = narrowCenterX
+            heightPx.target = baseH * 1.18f
+            offsetY.target = if (isUp) -overshootOffsetYPx else overshootOffsetYPx
             if (impulseTap) {
-                offsetY.impulse(if (isUp) -dp(135f) else dp(135f))
-                widthPx.impulse(-dp(40f))
+                // Gentle weighted poke instead of light snappy bounce
+                offsetY.impulse(if (isUp) -dp(48f) else dp(48f))
             }
             return
         }
 
+        centerX.target = baseCX
         offsetY.target = 0f
 
         if (isPressed) {
@@ -279,18 +299,16 @@ class VolumeHudStateMachine(
                 heightPx.target = baseH * 0.935f
             }
         } else {
-            // Tap state settles cleanly while receiving a tactile velocity impulse
+            // Calm weighted tap pulse
             widthPx.target = baseW
             heightPx.target = baseH
             if (impulseTap) {
                 if (isUp) {
-                    widthPx.impulse(dp(65f))
-                    heightPx.impulse(dp(190f))
-                    offsetY.impulse(-dp(28f))
+                    heightPx.impulse(dp(72f))
+                    offsetY.impulse(-dp(14f))
                 } else {
-                    widthPx.impulse(-dp(55f))
-                    heightPx.impulse(-dp(180f))
-                    offsetY.impulse(dp(28f))
+                    heightPx.impulse(-dp(68f))
+                    offsetY.impulse(dp(14f))
                 }
             }
         }

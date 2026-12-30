@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -36,6 +37,26 @@ class VolumeController(
 
     private val vibrator: Vibrator? =
         context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+
+    private val hardwareVibrationAttrs: VibrationAttributes =
+        VibrationAttributes.Builder()
+            .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
+            .build()
+
+    private val touchVibrationAttrs: VibrationAttributes =
+        VibrationAttributes.Builder()
+            .setUsage(VibrationAttributes.USAGE_TOUCH)
+            .build()
+
+    private val supportsPrimitiveTick: Boolean by lazy {
+        vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+    }
+
+    private val supportsPrimitiveClick: Boolean by lazy {
+        vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+    }
+
+    var windowHapticFallback: ((isBoundary: Boolean) -> Boolean)? = null
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -144,7 +165,7 @@ class VolumeController(
     }
 
     fun playHomeTick() {
-        playTickHaptic(isBoundary = false)
+        playTickHaptic(isBoundary = false, useTouchUsage = true)
     }
 
     private fun cancelPendingHold() {
@@ -230,23 +251,49 @@ class VolumeController(
         }
     }
 
-    private fun playTickHaptic(isBoundary: Boolean) {
-        val vib = vibrator ?: return
-        if (!vib.hasVibrator()) return
+    private fun playTickHaptic(isBoundary: Boolean, useTouchUsage: Boolean = false) {
+        val vib = vibrator
+        val attrs = if (useTouchUsage) touchVibrationAttrs else hardwareVibrationAttrs
 
-        runCatching {
-            val effect = if (isBoundary) {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        if (vib != null && vib.hasVibrator()) {
+            // Tier 1: RichTap / X-axis linear motor primitive composition (crispest on Xiaomi 13 / HyperOS)
+            val primitiveId = if (isBoundary) {
+                VibrationEffect.Composition.PRIMITIVE_CLICK
             } else {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                VibrationEffect.Composition.PRIMITIVE_TICK
             }
-            vib.vibrate(effect)
-        }.onFailure {
-            runCatching {
-                val ms = if (isBoundary) 12L else 6L
-                val amp = if (isBoundary) 180 else 110
-                vib.vibrate(VibrationEffect.createOneShot(ms, amp))
+            val hasPrimitive = if (isBoundary) supportsPrimitiveClick else supportsPrimitiveTick
+            if (hasPrimitive) {
+                val ok = runCatching {
+                    val effect = VibrationEffect.startComposition()
+                        .addPrimitive(primitiveId, if (isBoundary) 1.0f else 0.72f)
+                        .compose()
+                    vib.vibrate(effect, attrs)
+                }.isSuccess
+                if (ok) return
             }
+
+            // Tier 2: Predefined system effect with explicit VibrationAttributes (required on HyperOS!)
+            val predefinedOk = runCatching {
+                val effect = if (isBoundary) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                } else {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                }
+                vib.vibrate(effect, attrs)
+            }.isSuccess
+            if (predefinedOk) return
+
+            // Tier 3: Short crisp one-shot waveform fallback
+            val oneShotOk = runCatching {
+                val ms = if (isBoundary) 16L else 9L
+                val amp = if (isBoundary) 235 else 170
+                vib.vibrate(VibrationEffect.createOneShot(ms, amp), attrs)
+            }.isSuccess
+            if (oneShotOk) return
         }
+
+        // Last resort: route via attached overlay WindowManager haptic feedback
+        windowHapticFallback?.invoke(isBoundary)
     }
 }

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.PixelFormat
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 
@@ -69,25 +70,41 @@ class OverlayManager(
             onTriggerHome = onTriggerHome
         )
 
-        // Volume HUD & recessed mask proportioned from real iOS screenshot ratios:
-        // wide ≈ 11.6% screenW, narrow ≈ 2.6% screenW, drag ≈ 12.8% screenW,
-        // height ≈ 17.5% screenH, centered at 35.5% screenH, left margin ≈ 2.4% screenW.
-        val wideW = (screenW * 0.116f).coerceIn(dp(38f).toFloat(), dp(54f).toFloat())
+        // Volume HUD & split Up/Down flat recessed masks pixel-calibrated from real iOS captures:
+        // - WIDE pill: left ≈ 0.0256*W, width ≈ 0.1189*W (centerX ≈ 0.0850*W)
+        // - NARROW pill: width ≈ 0.026*W, center-aligned at 0.0367*W
+        // - OVERSHOOT pill: ultra-thin ≈ 0.0115*W, centered at 0.0367*W, height stretches 1.18x
+        // - Resting centerY ≈ 0.352*H (midpoint between physical Up/Down masks!)
+        // - Volume UP flat mask: centerY ≈ 0.300*H (-0.052*H), total height ≈ 0.113*H
+        // - Volume DOWN flat mask: centerY ≈ 0.404*H (+0.052*H), total height ≈ 0.113*H
+        // - Mask max depth ≈ 0.0125*W
+        val wideW = (screenW * 0.1189f).coerceIn(dp(38f).toFloat(), dp(56f).toFloat())
+        val wideLeft = (screenW * 0.0256f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
+        val wideCenterX = wideLeft + wideW * 0.5f
+
         val narrowW = (screenW * 0.026f).coerceIn(dp(8f).toFloat(), dp(12f).toFloat())
-        val dragW = (screenW * 0.128f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
+        val narrowCenterX = (screenW * 0.0367f).coerceIn(dp(11f).toFloat(), dp(18f).toFloat())
+        val overshootW = (screenW * 0.0115f).coerceIn(dp(3.5f).toFloat(), dp(6f).toFloat())
+
+        val dragW = (screenW * 0.130f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
+        val dragCenterX = wideLeft + dragW * 0.5f
+
         val baseH = (screenH * 0.175f).coerceIn(dp(136f).toFloat(), dp(180f).toFloat())
-        val marginLeft = (screenW * 0.024f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
-        val maskMaxDepth = (screenW * 0.013f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
-        val maskHalfHeight = baseH * 0.54f
+        val overshootOffsetY = (screenH * 0.0125f).coerceIn(dp(9f).toFloat(), dp(14f).toFloat())
 
-        val volumeWinW = (marginLeft + dragW + dp(26f)).toInt().coerceAtMost(screenW)
-        val volumeWinH = (baseH + dp(68f)).toInt()
-        val volumeCenterY = (screenH * 0.355f).toInt()
-        val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(64f))
+        val maskMaxDepth = (screenW * 0.0125f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
+        val maskHalfHeight = screenH * 0.0565f
+        val maskOffsetUpY = -screenH * 0.052f
+        val maskOffsetDownY = screenH * 0.052f
 
-        // 2. Recessed left-edge black mask (non-touchable, subtle flat plateau)
+        val volumeWinW = (wideLeft + dragW + dp(26f)).toInt().coerceAtMost(screenW)
+        val volumeWinH = (screenH * 0.245f).toInt().coerceAtLeast((baseH + dp(72f)).toInt())
+        val volumeCenterY = (screenH * 0.352f).toInt()
+        val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(48f))
+
+        // 2. Recessed left-edge black mask (non-touchable, short flat plateau tracking Up/Down)
         val maskLp = createBaseParams(
-            width = dp(20f),
+            width = dp(18f),
             height = volumeWinH,
             gravity = Gravity.TOP or Gravity.START,
             extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -111,13 +128,19 @@ class OverlayManager(
             context = service,
             wideWidthPx = wideW,
             narrowWidthPx = narrowW,
+            overshootWidthPx = overshootW,
             dragWidthPx = dragW,
             baseHeightPx = baseH,
-            restMarginLeftPx = marginLeft,
+            wideCenterX = wideCenterX,
+            narrowCenterX = narrowCenterX,
+            dragCenterX = dragCenterX,
+            overshootOffsetYPx = overshootOffsetY,
             maskMaxDepthPx = maskMaxDepth,
-            onMaskTargetChanged = { depthPx, intensity ->
+            maskOffsetUpYPx = maskOffsetUpY,
+            maskOffsetDownYPx = maskOffsetDownY,
+            onMaskTargetChanged = { depthPx, intensity, offsetY ->
                 if (!silenced && screenInteractive) {
-                    mask.setTarget(depthPx, intensity)
+                    mask.setTarget(depthPx, intensity, offsetY)
                 }
             },
             onTouchabilityChanged = { touchable ->
@@ -217,6 +240,20 @@ class OverlayManager(
 
     fun onVolumeScrubbed(normalizedVolume: Float, hitBoundary: Boolean) {
         // State machine already updates smoothly inside touch listener
+    }
+
+    @Suppress("DEPRECATION")
+    fun performWindowHaptic(isBoundary: Boolean): Boolean {
+        val target = homeBarView ?: volumeView ?: return false
+        val constant = if (isBoundary) {
+            HapticFeedbackConstants.CONTEXT_CLICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        return target.performHapticFeedback(
+            constant,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     private fun applyGlobalVisibility() {
