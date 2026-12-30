@@ -27,7 +27,8 @@ class VolumeController(
 
     companion object {
         private const val INITIAL_HOLD_DELAY_MS = 260L
-        private const val REPEAT_INTERVAL_MS = 115L
+        private const val REPEAT_INTERVAL_MS = 110L
+        private const val IOS_VOLUME_STEPS = 16
     }
 
     private val audioManager: AudioManager =
@@ -41,6 +42,7 @@ class VolumeController(
     private var activeKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
     private var holdStartedDispatched: Boolean = false
     private var lastScrubbedIndex: Int = -1
+    private var lastScrubbedNotch: Int = -1
     private var lastBoundaryHapticAt: Long = 0L
 
     private val repeatRunnable = object : Runnable {
@@ -113,7 +115,11 @@ class VolumeController(
             runCatching {
                 audioManager.setStreamVolume(stream, targetIndex, 0)
             }
-            playTickHaptic(isBoundary = targetIndex == minVol || targetIndex == maxVol)
+            val notch = (clamped * IOS_VOLUME_STEPS).roundToInt()
+            if (notch != lastScrubbedNotch || targetIndex == minVol || targetIndex == maxVol) {
+                lastScrubbedNotch = notch
+                playTickHaptic(isBoundary = targetIndex == minVol || targetIndex == maxVol)
+            }
         }
 
         val hitBoundary = rawRatio <= 0f || rawRatio >= 1f
@@ -122,6 +128,7 @@ class VolumeController(
 
     fun resetDragTracking() {
         lastScrubbedIndex = -1
+        lastScrubbedNotch = -1
     }
 
     fun cancelAndRelease() {
@@ -150,9 +157,10 @@ class VolumeController(
         val stream = resolveActiveStream()
         val minVol = audioManager.getStreamMinVolume(stream)
         val maxVol = audioManager.getStreamMaxVolume(stream).coerceAtLeast(minVol + 1)
+        val range = maxVol - minVol
         val current = audioManager.getStreamVolume(stream).coerceIn(minVol, maxVol)
 
-        val next = (current + if (isUp) 1 else -1).coerceIn(minVol, maxVol)
+        val next = computeNextVolume(current, minVol, maxVol, isUp)
         val hitBoundary = (isUp && current >= maxVol) || (!isUp && current <= minVol)
 
         if (next != current) {
@@ -164,13 +172,46 @@ class VolumeController(
             playBoundaryTickIfAllowed()
         }
 
-        val normalized = (next - minVol).toFloat() / (maxVol - minVol).toFloat()
+        val normalized = (next - minVol).toFloat() / range.toFloat()
         listener.onVolumeStep(
             isUp = isUp,
             normalizedVolume = normalized,
             isHoldRepeat = isHoldRepeat,
             hitBoundary = hitBoundary
         )
+    }
+
+    /**
+     * Normalizes coarse vs fine ROM volume scales (e.g., Xiaomi/HyperOS uses 150 steps
+     * for STREAM_MUSIC instead of 15) into crisp 16-notch iOS-style steps.
+     */
+    private fun computeNextVolume(current: Int, minVol: Int, maxVol: Int, isUp: Boolean): Int {
+        val range = maxVol - minVol
+        if (range <= IOS_VOLUME_STEPS) {
+            return (current + if (isUp) 1 else -1).coerceIn(minVol, maxVol)
+        }
+
+        val stepFloat = range.toFloat() / IOS_VOLUME_STEPS.toFloat()
+        val rel = current - minVol
+
+        return if (isUp) {
+            if (current >= maxVol) return maxVol
+            // Advance to the next strictly higher notch so every tap visibly moves
+            val currentNotch = (rel / stepFloat).toInt()
+            var candidate = minVol + kotlin.math.round((currentNotch + 1) * stepFloat).toInt()
+            if (candidate <= current) {
+                candidate = minVol + kotlin.math.round((currentNotch + 2) * stepFloat).toInt()
+            }
+            candidate.coerceIn(minVol, maxVol)
+        } else {
+            if (current <= minVol) return minVol
+            val currentNotch = kotlin.math.ceil(rel / stepFloat).toInt()
+            var candidate = minVol + kotlin.math.round((currentNotch - 1) * stepFloat).toInt()
+            if (candidate >= current) {
+                candidate = minVol + kotlin.math.round((currentNotch - 2) * stepFloat).toInt()
+            }
+            candidate.coerceIn(minVol, maxVol)
+        }
     }
 
     private fun resolveActiveStream(): Int {

@@ -3,18 +3,28 @@ package dev.iui.overlay.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.roundToInt
 
 /**
  * Custom View hosting the procedural AGSL Liquid Glass volume capsule
- * with 120Hz spring physics and direct vertical touch scrubbing.
+ * with 120Hz spring physics, dynamic speaker/mute glyph, and direct vertical touch scrubbing.
  */
 class VolumeHudOverlayView(
     context: Context,
+    wideWidthPx: Float,
+    narrowWidthPx: Float,
+    dragWidthPx: Float,
+    baseHeightPx: Float,
+    restMarginLeftPx: Float,
+    maskMaxDepthPx: Float,
     private val onMaskTargetChanged: (depthPx: Float, intensity: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit,
     private val onDragStart: () -> Unit,
@@ -30,6 +40,17 @@ class VolumeHudOverlayView(
         this.shader = this@VolumeHudOverlayView.shader
     }
 
+    private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val glyphStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val speakerPath = Path()
+    private val arcRect = RectF()
+
     private val choreographer = Choreographer.getInstance()
     private var loopRunning = false
     private var lastFrameNanos = 0L
@@ -38,6 +59,12 @@ class VolumeHudOverlayView(
 
     val stateMachine = VolumeHudStateMachine(
         density = density,
+        wideWidthPx = wideWidthPx,
+        narrowWidthPx = narrowWidthPx,
+        dragWidthPx = dragWidthPx,
+        baseHeightPxValue = baseHeightPx,
+        restMarginLeftPxValue = restMarginLeftPx,
+        maskMaxDepthPx = maskMaxDepthPx,
         onWakeLoop = { ensureLoopRunning() },
         onMaskTargetChanged = onMaskTargetChanged,
         onTouchabilityChanged = onTouchabilityChanged
@@ -118,15 +145,99 @@ class VolumeHudOverlayView(
         val h = stateMachine.heightPx.value.coerceAtLeast(16f)
         val centerX = stateMachine.offsetX.value + w * 0.5f
         val centerY = height * 0.5f + stateMachine.offsetY.value
+        val fillRatio = stateMachine.fill.value.coerceIn(0f, 1f)
 
         shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
         shader.setFloatUniform("uCapsuleCenter", centerX, centerY)
         shader.setFloatUniform("uCapsuleSize", w, h)
-        shader.setFloatUniform("uFill", stateMachine.fill.value.coerceIn(0f, 1f))
+        shader.setFloatUniform("uFill", fillRatio)
         shader.setFloatUniform("uAlpha", currentAlpha.coerceIn(0f, 1f))
         shader.setFloatUniform("uHighlightBoost", stateMachine.highlight.value.coerceIn(0f, 1f))
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+
+        drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, currentAlpha)
+    }
+
+    private fun drawSpeakerGlyph(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        w: Float,
+        h: Float,
+        fillRatio: Float,
+        hudAlpha: Float
+    ) {
+        val narrow = stateMachine.narrowWidthPx()
+        val wide = stateMachine.wideWidthPx()
+        val span = (wide - narrow).coerceAtLeast(1f)
+        val widthFactor = (((w - narrow) / span) - 0.35f) / 0.55f
+        val glyphAlpha = (widthFactor.coerceIn(0f, 1f) * hudAlpha.coerceIn(0f, 1f))
+        if (glyphAlpha <= 0.02f) return
+
+        val iconSize = (w * 0.44f).coerceIn(dp(12f), dp(22f))
+        val iconCenterY = centerY + h * 0.5f - w * 0.52f
+
+        // Switch icon tint smoothly based on whether the bright liquid fill covers the bottom glyph
+        val coveredByFill = fillRatio >= 0.13f
+        val baseRgb = if (coveredByFill) {
+            Color.rgb(122, 124, 130)
+        } else {
+            Color.rgb(225, 228, 234)
+        }
+        val finalColor = Color.argb(
+            (glyphAlpha * if (coveredByFill) 235f else 205f).roundToInt().coerceIn(0, 255),
+            Color.red(baseRgb),
+            Color.green(baseRgb),
+            Color.blue(baseRgb)
+        )
+
+        glyphFillPaint.color = finalColor
+        glyphStrokePaint.color = finalColor
+        glyphStrokePaint.strokeWidth = (iconSize * 0.105f).coerceAtLeast(1.8f)
+
+        // Speaker cone body positioned slightly left of center to leave room for waves
+        val bodyLeft = centerX - iconSize * 0.44f
+        val coneRight = centerX - iconSize * 0.03f
+        val boxHalfH = iconSize * 0.18f
+        val coneHalfH = iconSize * 0.38f
+
+        speakerPath.reset()
+        speakerPath.moveTo(bodyLeft, iconCenterY - boxHalfH)
+        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY - boxHalfH)
+        speakerPath.lineTo(coneRight, iconCenterY - coneHalfH)
+        speakerPath.lineTo(coneRight, iconCenterY + coneHalfH)
+        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY + boxHalfH)
+        speakerPath.lineTo(bodyLeft, iconCenterY + boxHalfH)
+        speakerPath.close()
+        canvas.drawPath(speakerPath, glyphFillPaint)
+
+        val originX = coneRight - iconSize * 0.02f
+        if (fillRatio <= 0.005f) {
+            // Muted diagonal slash across icon
+            val s = iconSize * 0.42f
+            canvas.drawLine(
+                centerX - s * 0.85f,
+                iconCenterY - s * 0.85f,
+                centerX + s * 0.90f,
+                iconCenterY + s * 0.85f,
+                glyphStrokePaint
+            )
+            return
+        }
+
+        // Sound waves scale with active volume level (1..3 arcs like iOS)
+        val waveCount = when {
+            fillRatio >= 0.66f -> 3
+            fillRatio >= 0.33f -> 2
+            else -> 1
+        }
+        for (i in 1..waveCount) {
+            val r = iconSize * (0.17f + i * 0.125f)
+            arcRect.set(originX - r, iconCenterY - r, originX + r, iconCenterY + r)
+            val sweep = 66f + i * 6f
+            canvas.drawArc(arcRect, -sweep * 0.5f, sweep, false, glyphStrokePaint)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")

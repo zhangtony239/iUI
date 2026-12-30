@@ -69,14 +69,25 @@ class OverlayManager(
             onTriggerHome = onTriggerHome
         )
 
-        // Volume region Y offset aligned with classic iPhone 14 upper-left volume buttons
-        val volumeWinH = dp(216f)
-        val volumeCenterY = (screenH * 0.275f).toInt()
+        // Volume HUD & recessed mask proportioned from real iOS screenshot ratios:
+        // wide ≈ 11.6% screenW, narrow ≈ 2.6% screenW, drag ≈ 12.8% screenW,
+        // height ≈ 17.5% screenH, centered at 35.5% screenH, left margin ≈ 2.4% screenW.
+        val wideW = (screenW * 0.116f).coerceIn(dp(38f).toFloat(), dp(54f).toFloat())
+        val narrowW = (screenW * 0.026f).coerceIn(dp(8f).toFloat(), dp(12f).toFloat())
+        val dragW = (screenW * 0.128f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
+        val baseH = (screenH * 0.175f).coerceIn(dp(136f).toFloat(), dp(180f).toFloat())
+        val marginLeft = (screenW * 0.024f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
+        val maskMaxDepth = (screenW * 0.013f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
+        val maskHalfHeight = baseH * 0.54f
+
+        val volumeWinW = (marginLeft + dragW + dp(26f)).toInt().coerceAtMost(screenW)
+        val volumeWinH = (baseH + dp(68f)).toInt()
+        val volumeCenterY = (screenH * 0.355f).toInt()
         val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(64f))
 
-        // 2. Recessed left-edge black mask (non-touchable)
+        // 2. Recessed left-edge black mask (non-touchable, subtle flat plateau)
         val maskLp = createBaseParams(
-            width = dp(28f),
+            width = dp(20f),
             height = volumeWinH,
             gravity = Gravity.TOP or Gravity.START,
             extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -84,11 +95,11 @@ class OverlayManager(
             x = 0
             y = volumeTopY
         }
-        val mask = RecessedMaskOverlayView(service)
+        val mask = RecessedMaskOverlayView(service, maskHalfHeightPx = maskHalfHeight)
 
         // 3. Volume HUD capsule (starts NOT_TOUCHABLE so zero left-edge interference when hidden)
         val volLp = createBaseParams(
-            width = dp(64f),
+            width = volumeWinW,
             height = volumeWinH,
             gravity = Gravity.TOP or Gravity.START,
             extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -98,6 +109,12 @@ class OverlayManager(
         }
         val vol = VolumeHudOverlayView(
             context = service,
+            wideWidthPx = wideW,
+            narrowWidthPx = narrowW,
+            dragWidthPx = dragW,
+            baseHeightPx = baseH,
+            restMarginLeftPx = marginLeft,
+            maskMaxDepthPx = maskMaxDepth,
             onMaskTargetChanged = { depthPx, intensity ->
                 if (!silenced && screenInteractive) {
                     mask.setTarget(depthPx, intensity)

@@ -11,7 +11,10 @@ import android.view.View
  * Non-touchable left-edge View rendering the subtle inward-curving black
  * recessed screen mask that emerges when volume keys are continuously held.
  */
-class RecessedMaskOverlayView(context: Context) : View(context), Choreographer.FrameCallback {
+class RecessedMaskOverlayView(
+    context: Context,
+    private val maskHalfHeightPx: Float
+) : View(context), Choreographer.FrameCallback {
 
     private val density = resources.displayMetrics.density
     private val shader = RuntimeShader(LiquidGlassShaders.RECESSED_MASK_AGSL)
@@ -97,10 +100,9 @@ class RecessedMaskOverlayView(context: Context) : View(context), Choreographer.F
             return
         }
 
-        val halfHeight = 88f * density
         shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
         shader.setFloatUniform("uCenterY", height * 0.5f)
-        shader.setFloatUniform("uHalfHeight", halfHeight)
+        shader.setFloatUniform("uHalfHeight", maskHalfHeightPx)
         shader.setFloatUniform("uDepth", depth)
         shader.setFloatUniform("uIntensity", alpha.coerceIn(0f, 1f))
 

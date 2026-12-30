@@ -35,7 +35,7 @@ object LiquidGlassShaders {
             float d = sdRoundBox(p, halfSize, radius);
 
             // Soft outer halo shadow to ground the glass against bright apps
-            float shadowMask = exp(-max(d, 0.0) * 0.28) * step(0.0, d) * 0.24;
+            float shadowMask = exp(-max(d, 0.0) * 0.22) * step(0.0, d) * 0.16;
 
             // Main capsule anti-aliased silhouette
             float inside = 1.0 - smoothstep(-0.85, 0.85, d);
@@ -44,47 +44,47 @@ object LiquidGlassShaders {
             float2 n = p / halfSize;
             float ny = clamp((halfSize.y - p.y) / max(halfSize.y * 2.0, 1.0), 0.0, 1.0);
 
-            // Translucent smoked liquid-glass track
-            float3 trackBase = mix(float3(0.08, 0.09, 0.12), float3(0.16, 0.18, 0.23), 0.5 - 0.5 * n.x);
-            float trackAlpha = 0.58;
+            // Lighter, airier iOS 27 smoked frosted glass track
+            float3 trackBase = mix(float3(0.24, 0.25, 0.28), float3(0.36, 0.37, 0.40), 0.5 - 0.5 * n.x);
+            float trackAlpha = 0.50;
 
-            // Subtle silk diagonal refraction caustic inside track
-            float c = ny * 1.4 - n.x * 0.25 - 0.72;
-            float caustic = exp(-(c * c) * 9.0) * 0.10;
-            trackBase += float3(caustic * 0.85, caustic * 0.92, caustic);
+            // Soft vertical sheen + subtle liquid caustic inside track
+            float c = ny * 1.35 - n.x * 0.22 - 0.70;
+            float caustic = exp(-(c * c) * 7.5) * 0.12;
+            trackBase += float3(caustic * 0.90, caustic * 0.94, caustic);
 
-            // Liquid fill rising from bottom with soft rounded meniscus transition
+            // Liquid fill rising from bottom with clean glossy edge
             float fillHeight = clamp(uFill, 0.0, 1.0);
-            float fillEdge = 1.0 - smoothstep(fillHeight - 0.014, fillHeight + 0.014, ny);
-            float m = (ny - fillHeight) / 0.022;
+            float fillEdge = 1.0 - smoothstep(fillHeight - 0.008, fillHeight + 0.008, ny);
+            float m = (ny - fillHeight) / 0.018;
             float meniscus = exp(-(m * m)) * step(0.02, fillHeight) * step(fillHeight, 0.99);
 
-            // Pearlescent bright liquid fill tint
-            float3 fillColor = mix(float3(0.88, 0.90, 0.95), float3(0.99, 0.995, 1.0), 0.45 - 0.35 * n.x);
-            fillColor += float3(meniscus * 0.22);
-            float fillAlpha = 0.93;
+            // Crisp milky-white translucent liquid fill matching iOS
+            float3 fillColor = mix(float3(0.92, 0.93, 0.96), float3(0.995, 0.997, 1.0), 0.5 - 0.25 * n.x);
+            fillColor += float3(meniscus * 0.14);
+            float fillAlpha = 0.92;
 
             // Composite track and fill
             float3 innerRgb = mix(trackBase, fillColor, fillEdge);
             float innerAlpha = mix(trackAlpha, fillAlpha, fillEdge);
 
-            // Fresnel bevel rim hugging the inner capsule boundary
-            float rimDist = abs(d + 0.9);
-            float rimBand = exp(-rimDist * 1.10);
-            float dirLight = clamp(0.42 + 0.38 * (-n.x * 0.75 - n.y * 0.55), 0.15, 1.0);
-            float rimStrength = rimBand * (0.42 + 0.35 * dirLight + 0.28 * uHighlightBoost);
+            // Crisp Liquid Glass Fresnel rim highlight wrapping the pill contour
+            float rimDist = abs(d + 0.85);
+            float rimBand = exp(-rimDist * 1.05);
+            float dirLight = clamp(0.48 + 0.38 * (-n.x * 0.55 - n.y * 0.65), 0.22, 1.0);
+            float rimStrength = rimBand * (0.48 + 0.36 * dirLight + 0.26 * uHighlightBoost);
 
-            // Subtle top-left specular gleam
-            float specLine = exp(-abs(d + 1.4) * 1.65) * clamp(-n.x * 0.65 - n.y * 0.45 + 0.25, 0.0, 1.0) * 0.35;
+            // Hairline specular inner gleam along top curve and left/right walls
+            float specLine = exp(-abs(d + 1.35) * 1.75) * clamp(-n.y * 0.55 + abs(n.x) * 0.45 + 0.15, 0.0, 1.0) * 0.36;
 
-            innerRgb = mix(innerRgb, float3(1.0), clamp(rimStrength * 0.65 + specLine, 0.0, 0.82));
-            innerAlpha = clamp(innerAlpha + rimStrength * 0.28, 0.0, 0.98);
+            innerRgb = mix(innerRgb, float3(1.0), clamp(rimStrength * 0.72 + specLine, 0.0, 0.88));
+            innerAlpha = clamp(innerAlpha + rimStrength * 0.32, 0.0, 0.98);
 
-            // Outer hairline dark border for crisp separation on pure white wallpapers
-            float outerRim = exp(-abs(d) * 1.45) * 0.16;
+            // Delicate dark hairline right outside the glass edge for separation on pure white UI
+            float outerRim = exp(-abs(d) * 1.6) * 0.15;
 
-            float finalAlpha = clamp(inside * innerAlpha + shadowMask * (1.0 - inside) + outerRim * (1.0 - inside) * 0.5, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
-            float3 rgb = mix(float3(0.02, 0.02, 0.03), innerRgb, inside);
+            float finalAlpha = clamp(inside * innerAlpha + shadowMask * (1.0 - inside) + outerRim * (1.0 - inside) * 0.55, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
+            float3 rgb = mix(float3(0.05, 0.05, 0.07), innerRgb, inside);
 
             return half4(rgb * finalAlpha, finalAlpha);
         }
@@ -142,8 +142,9 @@ object LiquidGlassShaders {
     """
 
     /**
-     * Left-edge inward-curving black recessed bezel mask used to indicate
-     * sustained hardware volume button hold.
+     * Left-edge flat-topped subtle recessed black bezel mask (iOS-style):
+     * stays dead-flat straight across the button span with gentle C2 smootherstep
+     * rounded shoulders tapering back into the edge bezel (not a pointy wedge).
      */
     const val RECESSED_MASK_AGSL: String = """
         uniform float2 uSize;
@@ -153,18 +154,17 @@ object LiquidGlassShaders {
         uniform float uIntensity;
 
         half4 main(float2 fragCoord) {
-            float t = clamp(abs(fragCoord.y - uCenterY) / max(uHalfHeight, 1.0), 0.0, 1.0);
-            float bell = 0.5 + 0.5 * cos(3.14159265 * t);
-            float profile = pow(max(bell, 0.0), 1.65);
+            float ay = abs(fragCoord.y - uCenterY);
+            float flatHalf = uHalfHeight * 0.56;
+            float shoulder = max(uHalfHeight - flatHalf, 1.0);
+            float t = clamp((ay - flatHalf) / shoulder, 0.0, 1.0);
+            // Quintic smootherstep for silky C2 flat-plateau-to-bezel transition
+            float profile = 1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 
             float edgeX = uDepth * profile;
-            float solid = 1.0 - smoothstep(edgeX - 0.85, edgeX + 0.85, fragCoord.x);
+            float solid = 1.0 - smoothstep(edgeX - 0.75, edgeX + 0.75, fragCoord.x);
 
-            // Subtle optical recessed falloff right past the curved black edge
-            float distOut = max(fragCoord.x - edgeX, 0.0);
-            float feather = exp(-distOut * 0.36) * step(0.05, profile) * 0.22;
-
-            float alpha = clamp(solid + (1.0 - solid) * feather, 0.0, 1.0) * clamp(uIntensity, 0.0, 1.0);
+            float alpha = clamp(solid, 0.0, 1.0) * clamp(uIntensity, 0.0, 1.0);
             return half4(0.0, 0.0, 0.0, alpha);
         }
     """
