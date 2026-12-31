@@ -237,7 +237,7 @@ class VolumeController(
                 holdStepCounter++
                 if (hitEnd || (holdStepCounter % 2 == 0 && now - lastStepHapticAt >= HAPTIC_HOLD_MIN_INTERVAL_MS)) {
                     lastStepHapticAt = now
-                    playTickHaptic(isBoundary = false)
+                    playTickHaptic(isBoundary = hitEnd)
                 }
             }
         }
@@ -319,19 +319,22 @@ class VolumeController(
                 if (ok) return
             }
 
-            // Tier 2: Amplitude-controlled resonant micro-impulse (~175 Hz X-axis linear motor:
-            // 1 cycle = 5.71ms). Bypasses HyperOS's heavy 57–61ms Prebaked=TICK fallback.
+            // Tier 2: Amplitude-controlled resonant micro-impulse calibrated directly via
+            // 400Hz bmi26x accelerometer against live `dev.idroid.panel` DynamicEffect ticks:
+            // - Sweep ticks (mid-hold): < 0.065 m/s² hp180 whisper  -> oneshot(2ms, 32) (~0.09 m/s²)
+            // - Arrival at 0% / 100%:   0.135–0.142 m/s² (20ms)    -> oneshot(5ms, 75) (~0.125 m/s²)
+            // - Past 0% / 100%:         complete silence (never called)
             if (vib.hasAmplitudeControl()) {
                 val ok = runCatching {
                     val effect = when {
                         isBoundary -> {
-                            VibrationEffect.createOneShot(7L, 148)
+                            VibrationEffect.createOneShot(5L, 75)
                         }
                         useTouchUsage -> {
-                            VibrationEffect.createOneShot(7L, 132)
+                            VibrationEffect.createOneShot(4L, 65)
                         }
                         else -> {
-                            VibrationEffect.createOneShot(6L, 110)
+                            VibrationEffect.createOneShot(2L, 32)
                         }
                     }
                     vib.vibrate(effect, attrs)

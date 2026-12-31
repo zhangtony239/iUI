@@ -115,11 +115,11 @@ class SettingsActivity : Activity() {
             PermissionsHelper.openAccessibilitySettings(this)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试线性马达（6ms 单周期 tick）", accent) {
+        actionsCard.addView(buildActionLink("测试常规步进 tick（2ms / 32）", accent) {
             runHapticDiagnostic(isBoundary = false)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试单点到达（7ms 轻微 tap）", accent) {
+        actionsCard.addView(buildActionLink("测试到达边界 tick（5ms / 75）", accent) {
             runHapticDiagnostic(isBoundary = true)
         })
         container.addView(actionsCard)
@@ -167,9 +167,9 @@ class SettingsActivity : Activity() {
             .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
             .build()
         val effect = if (isBoundary) {
-            VibrationEffect.createOneShot(7L, 148)
+            VibrationEffect.createOneShot(5L, 75)
         } else {
-            VibrationEffect.createOneShot(6L, 110)
+            VibrationEffect.createOneShot(2L, 32)
         }
         runCatching { vib.vibrate(effect, attrs) }
     }
