@@ -139,7 +139,8 @@ class HomeBarLuminanceSampler(
             // Copy to software bitmap so we can read only the small strip behind the home bar
             software = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return null
 
-            val barHalfWidth = (width * (134f / 390f) * 0.5f).toInt().coerceAtLeast(24)
+            val barRatio = if (width > height) 0.2572f else (134f / 390f)
+            val barHalfWidth = (width * barRatio * 0.5f).toInt().coerceAtLeast(24)
             val centerX = width / 2
             val xStart = max(0, centerX - barHalfWidth)
             val xEnd = min(width - 1, centerX + barHalfWidth)

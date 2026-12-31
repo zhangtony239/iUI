@@ -3,12 +3,15 @@ package dev.iui.overlay.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import kotlin.math.roundToInt
 import kotlin.math.tanh
 
 /**
@@ -33,6 +36,10 @@ class HomeBarOverlayView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.shader = this@HomeBarOverlayView.shader
     }
+    private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val fallbackRect = RectF()
 
     private val choreographer = Choreographer.getInstance()
     private var loopRunning = false
@@ -151,12 +158,28 @@ class HomeBarOverlayView(
         val centerX = width * 0.5f
         val centerY = height - restingBottomMarginPx - h * 0.5f - liftY.value
 
+        val darkAmt = darkBarAmount.value.coerceIn(0f, 1f)
+        val clampedAlpha = currentAlpha.coerceIn(0f, 1f)
+        val glow = dragGlow.value.coerceIn(0f, 1f)
+
+        if (!canvas.isHardwareAccelerated) {
+            val r = (248f + (18f - 248f) * darkAmt).roundToInt()
+            val g = (250f + (20f - 250f) * darkAmt).roundToInt()
+            val b = (255f + (26f - 255f) * darkAmt).roundToInt()
+            val baseAlpha = (0.88f + (0.84f - 0.88f) * darkAmt + glow * 0.10f).coerceIn(0f, 0.96f)
+            fallbackPaint.color = Color.argb((baseAlpha * clampedAlpha * 255f).roundToInt().coerceIn(0, 255), r, g, b)
+            fallbackRect.set(centerX - w * 0.5f, centerY - h * 0.5f, centerX + w * 0.5f, centerY + h * 0.5f)
+            val corner = minOf(w, h) * 0.5f
+            canvas.drawRoundRect(fallbackRect, corner, corner, fallbackPaint)
+            return
+        }
+
         shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
         shader.setFloatUniform("uCapsuleCenter", centerX, centerY)
         shader.setFloatUniform("uCapsuleSize", w, h)
-        shader.setFloatUniform("uDarkBarAmount", darkBarAmount.value.coerceIn(0f, 1f))
-        shader.setFloatUniform("uAlpha", currentAlpha.coerceIn(0f, 1f))
-        shader.setFloatUniform("uDragGlow", dragGlow.value.coerceIn(0f, 1f))
+        shader.setFloatUniform("uDarkBarAmount", darkAmt)
+        shader.setFloatUniform("uAlpha", clampedAlpha)
+        shader.setFloatUniform("uDragGlow", glow)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }

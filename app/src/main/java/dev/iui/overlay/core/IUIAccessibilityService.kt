@@ -100,6 +100,9 @@ class IUIAccessibilityService : AccessibilityService() {
             },
             onVolumeDragEnd = {
                 volumeController.resetDragTracking()
+            },
+            onVolumeLongPressHaptic = {
+                volumeController.playHomeTick()
             }
         )
 

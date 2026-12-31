@@ -28,6 +28,7 @@ object LiquidGlassShaders {
         uniform float uHighlightBoost;
         uniform float uScale;
         uniform float uBlurActive;
+        uniform float uHorizontal;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
@@ -54,10 +55,12 @@ object LiquidGlassShaders {
             // Razor-sharp ~1.1px silhouette anti-aliasing
             float inside = 1.0 - smoothstep(-0.55, 0.55, d);
 
-            // Pixel-space liquid surface (~1.3px crisp edge regardless of capsule height)
-            float fullH = max(halfSize.y * 2.0, 1.0);
+            // Pixel-space liquid surface (~1.3px crisp edge regardless of capsule length)
+            float horiz = clamp(uHorizontal, 0.0, 1.0);
+            float fullLen = mix(max(halfSize.y * 2.0, 1.0), max(halfSize.x * 2.0, 1.0), horiz);
+            float coordFromStart = mix(halfSize.y - p.y, p.x + halfSize.x, horiz);
             float fillHeight = clamp(uFill, 0.0, 1.0);
-            float fillPx = (halfSize.y - p.y) - fillHeight * fullH;
+            float fillPx = coordFromStart - fillHeight * fullLen;
             float fillEdge = 1.0 - smoothstep(-0.65, 0.65, fillPx);
 
             // Clean neutral smoked glass track layered over system BackgroundBlurDrawable
@@ -80,7 +83,8 @@ object LiquidGlassShaders {
             float bodyAlpha = mix(trackAlpha, fillAlpha, fillEdge);
 
             // Directional Liquid Glass specular crown seated INSIDE the dark outer bezel
-            float wideT = smoothstep(16.0 * sc, 52.0 * sc, halfSize.x);
+            float minHalf = min(halfSize.x, halfSize.y);
+            float wideT = smoothstep(16.0 * sc, 52.0 * sc, minHalf);
             float topFacing = clamp(-nrm.y, 0.0, 1.0);
             float botFacing = clamp(nrm.y, 0.0, 1.0);
             float sideFacing = abs(nrm.x);
@@ -120,7 +124,8 @@ object LiquidGlassShaders {
             float shadowSigma = mix(13.4, 30.0, wideT) * sc;
             float endBase = mix(0.48, 0.56, clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0));
             float endAtten = mix(endBase, 1.0, wideT);
-            float sideFactor = mix(endAtten, 1.0, sideFacing * sideFacing);
+            float longSideFacing = mix(sideFacing, abs(nrm.y), horiz);
+            float sideFactor = mix(endAtten, 1.0, longSideFacing * longSideFacing);
             float shadowAmp = mix(0.093, 0.072, wideT) * sideFactor;
             float sNorm = max(d, 0.0) / max(shadowSigma, 1.0);
             float ambientShadow = exp(-(sNorm * sNorm)) * step(0.0, d) * shadowAmp;

@@ -20,11 +20,15 @@ class OverlayManager(
     private val onTriggerHome: () -> Unit,
     private val onVolumeDragRatio: (rawRatio: Float) -> Unit,
     private val onVolumeDragStart: () -> Float,
-    private val onVolumeDragEnd: () -> Unit
+    private val onVolumeDragEnd: () -> Unit,
+    private val onVolumeLongPressHaptic: () -> Unit = {}
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private var attached = false
+    private var isLandscapeAttached = false
+    private var lastScreenW = 0
+    private var lastScreenH = 0
     private var silenced = false
     private var screenInteractive = true
     private var volumeTouchable = false
@@ -40,6 +44,7 @@ class OverlayManager(
     private var maskParams: WindowManager.LayoutParams? = null
 
     private var volumeView: VolumeHudOverlayView? = null
+    private var landscapeVolumeView: LandscapeVolumeHudOverlayView? = null
     private var volumeParams: WindowManager.LayoutParams? = null
 
     private fun density(): Float = service.resources.displayMetrics.density
@@ -52,11 +57,23 @@ class OverlayManager(
         val bounds = windowManager.maximumWindowMetrics.bounds
         val screenW = bounds.width()
         val screenH = bounds.height()
+        if (screenW <= 0 || screenH <= 0) return
 
-        // 1. Bottom Home Indicator bar (iPhone 14 ratio: 134 / 390 of screen width)
-        val pillW = (screenW * (134f / 390f)).coerceIn(dp(104f).toFloat(), dp(156f).toFloat())
+        val isLandscape = screenW > screenH
+        isLandscapeAttached = isLandscape
+        lastScreenW = screenW
+        lastScreenH = screenH
+
+        // 1. Bottom Home Indicator bar
+        //    - Portrait (iPhone 14): 134 / 390 of screen width
+        //    - Landscape (calibrated from real iOS capture: 412 / 1602 = 0.2572 of screen width)
+        val pillW = if (isLandscape) {
+            (screenW * 0.2572f).coerceIn(dp(172f).toFloat(), dp(268f).toFloat())
+        } else {
+            (screenW * (134f / 390f)).coerceIn(dp(104f).toFloat(), dp(156f).toFloat())
+        }
         val pillH = dp(5f).toFloat().coerceAtLeast(10f)
-        val restBottom = dp(9f).toFloat()
+        val restBottom = if (isLandscape) dp(8.5f).toFloat() else dp(9f).toFloat()
 
         val homeWinW = (pillW + dp(40f)).toInt().coerceAtMost(screenW)
         val homeWinH = dp(56f)
@@ -76,7 +93,100 @@ class OverlayManager(
             onTriggerHome = onTriggerHome
         )
 
-        // Volume HUD & split Up/Down flat recessed masks pixel-calibrated from real iOS captures:
+        // 0. Full-screen background dim scrim (sits beneath HUD while touch-dragging)
+        val scrimLp = createBaseParams(
+            width = screenW,
+            height = screenH,
+            gravity = Gravity.TOP or Gravity.START,
+            extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        ).apply {
+            x = 0
+            y = 0
+        }
+        val scrim = DimScrimOverlayView(context = service)
+
+        if (isLandscape) {
+            // Unified top-center horizontal volume HUD for both landscape orientations:
+            // - WIDE pill calibrated from real iOS landscape capture (0.2310*W x 0.0750*H, top 0.0250*H)
+            // - NARROW pill reuses exact portrait narrow thickness (0.024 / 0.019 / 0.0111 of short side)
+            // - No side recessed black mask in landscape
+            maskMaxDepthPx = 0f
+            val wideLen = (screenW * 0.2310f).coerceIn(dp(168f).toFloat(), dp(248f).toFloat())
+            val wideThick = (screenH * 0.0750f).coerceIn(dp(26f).toFloat(), dp(38f).toFloat())
+            val wideTop = (screenH * 0.0250f).coerceIn(dp(7f).toFloat(), dp(16f).toFloat())
+
+            val narrowLen = (screenW * 0.155f).coerceIn(dp(126f).toFloat(), dp(164f).toFloat())
+            val narrowThick = (screenH * 0.024f).coerceIn(dp(7.5f).toFloat(), dp(11f).toFloat())
+            val narrowHoldThick = (screenH * 0.019f).coerceIn(dp(6f).toFloat(), dp(9f).toFloat())
+            val overshootThick = (screenH * 0.0111f).coerceIn(dp(3.5f).toFloat(), dp(5.5f).toFloat())
+            val narrowTop = (screenH * 0.0152f).coerceIn(dp(4.8f).toFloat(), dp(7.6f).toFloat())
+
+            val dragLen = (wideLen * 1.12f).coerceAtMost(screenW * 0.55f)
+            val dragThick = (wideThick * 1.16f).coerceIn(dp(32f).toFloat(), dp(46f).toFloat())
+            val dragTop = wideTop + dp(4f).toFloat()
+
+            val volWinW = (dragLen + dp(96f).toFloat()).toInt().coerceAtMost(screenW)
+            val volWinH = (dragTop + dragThick + dp(72f).toFloat()).toInt().coerceAtMost(screenH)
+
+            val volLp = createBaseParams(
+                width = volWinW,
+                height = volWinH,
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            ).apply {
+                x = 0
+                y = 0
+            }
+
+            val landVol = LandscapeVolumeHudOverlayView(
+                context = service,
+                wideLengthPx = wideLen,
+                wideThicknessPx = wideThick,
+                wideTopPx = wideTop,
+                narrowLengthPx = narrowLen,
+                narrowThicknessPx = narrowThick,
+                narrowHoldThicknessPx = narrowHoldThick,
+                overshootThicknessPx = overshootThick,
+                narrowTopPx = narrowTop,
+                dragLengthPx = dragLen,
+                dragThicknessPx = dragThick,
+                dragTopPx = dragTop,
+                screenWidthPx = screenW.toFloat(),
+                onTouchabilityChanged = { touchable ->
+                    updateVolumeTouchability(touchable)
+                },
+                onLongPressHaptic = onVolumeLongPressHaptic,
+                onDragStart = {
+                    scrimView?.setDimmed(true)
+                    onVolumeDragStart()
+                },
+                onDragRatio = onVolumeDragRatio,
+                onDragEnd = {
+                    scrimView?.setDimmed(false)
+                    onVolumeDragEnd()
+                }
+            )
+
+            runCatching {
+                windowManager.addView(scrim, scrimLp)
+                windowManager.addView(landVol, volLp)
+                windowManager.addView(home, homeLp)
+                scrimView = scrim
+                scrimParams = scrimLp
+                landscapeVolumeView = landVol
+                volumeParams = volLp
+                homeBarView = home
+                homeBarParams = homeLp
+                attached = true
+            }.onFailure {
+                runCatching { windowManager.removeView(home) }
+                runCatching { windowManager.removeView(landVol) }
+                runCatching { windowManager.removeView(scrim) }
+            }
+            return
+        }
+
+        // Portrait Volume HUD & split Up/Down flat recessed masks pixel-calibrated from real iOS captures:
         // - WIDE pill: left ≈ 0.0256*W (wider than narrowGapPx!), width ≈ 0.1189*W
         // - NARROW pill: constant gap ≈ 0.0152*W from the live black mask edge (11px @ 724px);
         //   when mask=0 (idle) left = 0.0152*W, when mask=9px (holding) left = 0.0276*W
@@ -108,18 +218,6 @@ class OverlayManager(
         val volumeWinH = (screenH * 0.265f).toInt().coerceAtLeast((baseH + dp(112f)).toInt())
         val volumeCenterY = (screenH * 0.351f).toInt()
         val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(48f))
-
-        // 0. Full-screen background dim scrim (sits beneath HUD while touch-dragging)
-        val scrimLp = createBaseParams(
-            width = screenW,
-            height = screenH,
-            gravity = Gravity.TOP or Gravity.START,
-            extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        ).apply {
-            x = 0
-            y = 0
-        }
-        val scrim = DimScrimOverlayView(context = service)
 
         // 2. Recessed left-edge black mask (non-touchable, short flat plateau tracking Up/Down)
         val maskLp = createBaseParams(
@@ -208,17 +306,20 @@ class OverlayManager(
         if (!attached) return
         attached = false
         volumeView?.destroy()
+        landscapeVolumeView?.destroy()
         maskView?.destroy()
         scrimView?.destroy()
         homeBarView?.destroy()
 
         homeBarView?.let { runCatching { windowManager.removeView(it) } }
         volumeView?.let { runCatching { windowManager.removeView(it) } }
+        landscapeVolumeView?.let { runCatching { windowManager.removeView(it) } }
         maskView?.let { runCatching { windowManager.removeView(it) } }
         scrimView?.let { runCatching { windowManager.removeView(it) } }
 
         homeBarView = null
         volumeView = null
+        landscapeVolumeView = null
         maskView = null
         scrimView = null
         homeBarParams = null
@@ -230,6 +331,13 @@ class OverlayManager(
 
     fun onConfigurationChanged() {
         if (!attached) return
+        val bounds = windowManager.maximumWindowMetrics.bounds
+        val screenW = bounds.width()
+        val screenH = bounds.height()
+        if (screenW <= 0 || screenH <= 0) return
+        if (screenW == lastScreenW && screenH == lastScreenH) {
+            return
+        }
         detach()
         attach()
         homeBarView?.snapLightBackground(lastLightBg)
@@ -238,6 +346,7 @@ class OverlayManager(
         } else {
             homeBarView?.visibility = View.VISIBLE
             volumeView?.visibility = View.VISIBLE
+            landscapeVolumeView?.visibility = View.VISIBLE
             maskView?.visibility = View.VISIBLE
         }
     }
@@ -266,19 +375,22 @@ class OverlayManager(
     ) {
         if (!attached || silenced || !screenInteractive) return
         volumeView?.stateMachine?.onVolumeStep(isUp, normalizedVolume, isHoldRepeat, hitBoundary)
+        landscapeVolumeView?.stateMachine?.onVolumeStep(isUp, normalizedVolume, isHoldRepeat, hitBoundary)
     }
 
     fun onVolumeHoldStarted(isUp: Boolean) {
         if (!attached || silenced || !screenInteractive) return
         volumeView?.stateMachine?.onHoldStarted(isUp)
+        landscapeVolumeView?.stateMachine?.onHoldStarted(isUp)
     }
 
     fun onVolumeKeyReleased(isUp: Boolean) {
         volumeView?.stateMachine?.onKeyReleased(isUp)
+        landscapeVolumeView?.stateMachine?.onKeyReleased()
     }
 
     fun onPhysicalVolumeKeysChanged(isUpDown: Boolean, isDownDown: Boolean) {
-        if (!attached || silenced || !screenInteractive) {
+        if (isLandscapeAttached || !attached || silenced || !screenInteractive) {
             maskView?.setButtonTargets(0f, 0f)
             return
         }
@@ -293,7 +405,7 @@ class OverlayManager(
 
     @Suppress("DEPRECATION")
     fun performWindowHaptic(isBoundary: Boolean): Boolean {
-        val target = homeBarView ?: volumeView ?: return false
+        val target = homeBarView ?: volumeView ?: landscapeVolumeView ?: return false
         val constant = if (isBoundary) {
             HapticFeedbackConstants.CONTEXT_CLICK
         } else {
@@ -312,6 +424,7 @@ class OverlayManager(
             homeBarView?.visibility = View.VISIBLE
             homeBarView?.setBarVisible(true)
             volumeView?.visibility = View.VISIBLE
+            landscapeVolumeView?.visibility = View.VISIBLE
             maskView?.visibility = View.VISIBLE
             scrimView?.visibility = if (scrimView?.isDimActive() == true) View.VISIBLE else View.GONE
         } else {
@@ -321,11 +434,13 @@ class OverlayManager(
 
     private fun hideAllImmediately() {
         volumeView?.hideImmediately()
+        landscapeVolumeView?.hideImmediately()
         maskView?.hideImmediately()
         scrimView?.hideImmediately()
         homeBarView?.hideImmediately()
         homeBarView?.visibility = View.GONE
         volumeView?.visibility = View.GONE
+        landscapeVolumeView?.visibility = View.GONE
         maskView?.visibility = View.GONE
         scrimView?.visibility = View.GONE
         updateVolumeTouchability(false)
@@ -336,7 +451,7 @@ class OverlayManager(
         if (volumeTouchable == desired) return
         volumeTouchable = desired
 
-        val v = volumeView ?: return
+        val v: View = volumeView ?: landscapeVolumeView ?: return
         val lp = volumeParams ?: return
 
         if (desired) {
@@ -356,6 +471,7 @@ class OverlayManager(
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
             extraFlags
 
         return WindowManager.LayoutParams(

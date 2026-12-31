@@ -122,7 +122,7 @@ class RecessedMaskOverlayView(
     override fun onDraw(canvas: Canvas) {
         val dUp = depthUp.value
         val dDown = depthDown.value
-        if ((dUp <= 0.05f && dDown <= 0.05f) || width <= 0 || height <= 0) {
+        if (!canvas.isHardwareAccelerated || (dUp <= 0.05f && dDown <= 0.05f) || width <= 0 || height <= 0) {
             return
         }
 

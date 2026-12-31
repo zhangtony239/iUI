@@ -50,6 +50,15 @@ class VolumeHudOverlayView(
         this.shader = this@VolumeHudOverlayView.shader
     }
 
+    private val fallbackTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val fallbackFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val fallbackRect = RectF()
+    private val fallbackClipPath = Path()
+
     private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -176,6 +185,14 @@ class VolumeHudOverlayView(
         val fillRatio = stateMachine.fill.value.coerceIn(0f, 1f)
         val clampedAlpha = currentAlpha.coerceIn(0f, 1f)
 
+        if (!canvas.isHardwareAccelerated) {
+            blurBridge.clear()
+            drawSoftwareFallback(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
+            drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
+            drawVolumeLabel(canvas, centerX, centerY - h * 0.5f, clampedAlpha)
+            return
+        }
+
         // Inset the system blur rect by 0.5px so zero blurred pixels peek outside the dark outer bezel
         val inset = 0.5f
         val blurLeft = (centerX - w * 0.5f + inset).roundToInt()
@@ -202,11 +219,42 @@ class VolumeHudOverlayView(
         shader.setFloatUniform("uHighlightBoost", stateMachine.highlight.value.coerceIn(0f, 1f))
         shader.setFloatUniform("uScale", (density / 2.75f).coerceIn(0.75f, 1.5f))
         shader.setFloatUniform("uBlurActive", if (blurActive) 1f else 0f)
+        shader.setFloatUniform("uHorizontal", 0f)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 
         drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
         drawVolumeLabel(canvas, centerX, centerY - h * 0.5f, clampedAlpha)
+    }
+
+    private fun drawSoftwareFallback(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        w: Float,
+        h: Float,
+        fillRatio: Float,
+        hudAlpha: Float
+    ) {
+        val left = centerX - w * 0.5f
+        val top = centerY - h * 0.5f
+        val right = centerX + w * 0.5f
+        val bottom = centerY + h * 0.5f
+        val r = minOf(w, h) * 0.5f
+
+        fallbackRect.set(left, top, right, bottom)
+        fallbackTrackPaint.color = Color.argb((hudAlpha * 0.52f * 255f).roundToInt(), 36, 36, 40)
+        canvas.drawRoundRect(fallbackRect, r, r, fallbackTrackPaint)
+
+        if (fillRatio > 0.002f) {
+            fallbackClipPath.reset()
+            fallbackClipPath.addRoundRect(fallbackRect, r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(fallbackClipPath)
+            fallbackFillPaint.color = Color.argb((hudAlpha * 0.88f * 255f).roundToInt(), 252, 253, 255)
+            canvas.drawRect(left, bottom - h * fillRatio, right, bottom, fallbackFillPaint)
+            canvas.restore()
+        }
     }
 
     private fun drawVolumeLabel(
