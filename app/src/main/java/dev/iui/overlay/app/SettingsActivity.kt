@@ -10,7 +10,6 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -116,8 +115,12 @@ class SettingsActivity : Activity() {
             PermissionsHelper.openAccessibilitySettings(this)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试马达震动（Primitive / Tick / OneShot）", accent) { anchor ->
-            runHapticDiagnostic(anchor)
+        actionsCard.addView(buildActionLink("测试线性马达（6ms 单周期 tick）", accent) {
+            runHapticDiagnostic(isBoundary = false)
+        })
+        actionsCard.addView(divider(isNight))
+        actionsCard.addView(buildActionLink("测试边界停顿（6+6ms 阻尼 thud）", accent) {
+            runHapticDiagnostic(isBoundary = true)
         })
         container.addView(actionsCard)
 
@@ -157,27 +160,18 @@ class SettingsActivity : Activity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun runHapticDiagnostic(anchor: View) {
-        val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator
+    private fun runHapticDiagnostic(isBoundary: Boolean) {
+        val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+        if (!vib.hasVibrator()) return
         val attrs = VibrationAttributes.Builder()
             .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
             .build()
-        anchor.performHapticFeedback(
-            HapticFeedbackConstants.CLOCK_TICK,
-            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
-        )
-        if (vib != null && vib.hasVibrator()) {
-            val hasPrim = vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
-            val effect = if (hasPrim) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
-                    .compose()
-            } else {
-                VibrationEffect.createOneShot(18L, 240)
-            }
-            runCatching { vib.vibrate(effect, attrs) }
+        val effect = if (isBoundary) {
+            VibrationEffect.createWaveform(longArrayOf(6L, 6L), intArrayOf(188, 56), -1)
+        } else {
+            VibrationEffect.createOneShot(6L, 118)
         }
+        runCatching { vib.vibrate(effect, attrs) }
     }
 
     private fun divider(isNight: Boolean): View {

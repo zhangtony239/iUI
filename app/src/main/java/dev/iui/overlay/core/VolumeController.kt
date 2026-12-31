@@ -27,8 +27,10 @@ class VolumeController(
     }
 
     companion object {
-        private const val INITIAL_HOLD_DELAY_MS = 260L
-        private const val REPEAT_INTERVAL_MS = 110L
+        // Calibrated directly from live dev.idroid.panel dumpsys vibrator_manager logs
+        // on the same device (29 repeat intervals: mean 89.66ms, first step 97.7ms).
+        private const val INITIAL_HOLD_DELAY_MS = 135L
+        private const val REPEAT_INTERVAL_MS = 90L
         private const val IOS_VOLUME_STEPS = 16
     }
 
@@ -188,9 +190,12 @@ class VolumeController(
             runCatching {
                 audioManager.setStreamVolume(stream, next, 0)
             }
-            playTickHaptic(isBoundary = next == minVol || next == maxVol)
+            playTickHaptic(
+                isBoundary = next == minVol || next == maxVol,
+                isBoundaryRepeat = false
+            )
         } else if (hitBoundary) {
-            playBoundaryTickIfAllowed()
+            playBoundaryTickIfAllowed(isHoldRepeat = isHoldRepeat)
         }
 
         val normalized = (next - minVol).toFloat() / range.toFloat()
@@ -243,54 +248,86 @@ class VolumeController(
         }
     }
 
-    private fun playBoundaryTickIfAllowed() {
+    private fun playBoundaryTickIfAllowed(isHoldRepeat: Boolean) {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastBoundaryHapticAt >= 180L) {
+        val cooldown = if (isHoldRepeat) 170L else 110L
+        if (now - lastBoundaryHapticAt >= cooldown) {
             lastBoundaryHapticAt = now
-            playTickHaptic(isBoundary = true)
+            playTickHaptic(isBoundary = true, isBoundaryRepeat = isHoldRepeat)
         }
     }
 
-    private fun playTickHaptic(isBoundary: Boolean, useTouchUsage: Boolean = false) {
+    private fun playTickHaptic(
+        isBoundary: Boolean,
+        isBoundaryRepeat: Boolean = false,
+        useTouchUsage: Boolean = false
+    ) {
         val vib = vibrator
         val attrs = if (useTouchUsage) touchVibrationAttrs else hardwareVibrationAttrs
 
         if (vib != null && vib.hasVibrator()) {
-            // Tier 1: RichTap / X-axis linear motor primitive composition (crispest on Xiaomi 13 / HyperOS)
-            val primitiveId = if (isBoundary) {
+            // Tier 1: Hardware primitives (used on Pixel / devices exposing primitive compositions)
+            val primitiveId = if (isBoundary && !isBoundaryRepeat) {
                 VibrationEffect.Composition.PRIMITIVE_CLICK
             } else {
                 VibrationEffect.Composition.PRIMITIVE_TICK
             }
-            val hasPrimitive = if (isBoundary) supportsPrimitiveClick else supportsPrimitiveTick
+            val hasPrimitive = if (isBoundary && !isBoundaryRepeat) supportsPrimitiveClick else supportsPrimitiveTick
             if (hasPrimitive) {
+                val scale = when {
+                    isBoundaryRepeat -> 0.42f
+                    isBoundary -> 0.90f
+                    else -> 0.62f
+                }
                 val ok = runCatching {
                     val effect = VibrationEffect.startComposition()
-                        .addPrimitive(primitiveId, if (isBoundary) 1.0f else 0.72f)
+                        .addPrimitive(primitiveId, scale)
                         .compose()
                     vib.vibrate(effect, attrs)
                 }.isSuccess
                 if (ok) return
             }
 
-            // Tier 2: Predefined system effect with explicit VibrationAttributes (required on HyperOS!)
+            // Tier 2: Amplitude-controlled resonant micro-impulse (~175 Hz X-axis linear motor:
+            // 1 cycle = 5.71ms). Bypasses HyperOS's heavy 57–61ms Prebaked=TICK fallback!
+            if (vib.hasAmplitudeControl()) {
+                val ok = runCatching {
+                    val effect = when {
+                        isBoundaryRepeat -> {
+                            // Subtle taut micro-tick while pushing against mute/max polymer stop
+                            VibrationEffect.createOneShot(5L, 86)
+                        }
+                        isBoundary -> {
+                            // ~2 damped cycles for crisp wall impact stop without machine-gun rattle
+                            VibrationEffect.createWaveform(
+                                longArrayOf(6L, 6L),
+                                intArrayOf(188, 56),
+                                -1
+                            )
+                        }
+                        useTouchUsage -> {
+                            VibrationEffect.createOneShot(7L, 140)
+                        }
+                        else -> {
+                            // ~1.05 resonant cycle crisp Taptic-like tick (6ms pulse, 84ms silence)
+                            VibrationEffect.createOneShot(6L, 118)
+                        }
+                    }
+                    vib.vibrate(effect, attrs)
+                }.isSuccess
+                if (ok) return
+            }
+
+            // Tier 3: Predefined system effect fallback (for non-amplitude motors)
             val predefinedOk = runCatching {
-                val effect = if (isBoundary) {
-                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                val effect = if (isBoundary && !isBoundaryRepeat) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                 } else {
                     VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
                 }
                 vib.vibrate(effect, attrs)
             }.isSuccess
             if (predefinedOk) return
-
-            // Tier 3: Short crisp one-shot waveform fallback
-            val oneShotOk = runCatching {
-                val ms = if (isBoundary) 16L else 9L
-                val amp = if (isBoundary) 235 else 170
-                vib.vibrate(VibrationEffect.createOneShot(ms, amp), attrs)
-            }.isSuccess
-            if (oneShotOk) return
         }
 
         // Last resort: route via attached overlay WindowManager haptic feedback
