@@ -76,7 +76,8 @@ class OverlayManager(
         val restBottom = if (isLandscape) dp(8.5f).toFloat() else dp(9f).toFloat()
 
         val homeWinW = (pillW + dp(40f)).toInt().coerceAtMost(screenW)
-        val homeWinH = dp(56f)
+        // Portrait safe zone halved (56dp -> 28dp) so bottom App controls stay easily clickable
+        val homeWinH = if (isLandscape) dp(56f) else dp(28f)
 
         val homeLp = createBaseParams(
             width = homeWinW,

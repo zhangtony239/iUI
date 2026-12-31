@@ -208,7 +208,7 @@ class IUIAccessibilityService : AccessibilityService() {
         if (!::overlayManager.isInitialized) return
         overlayManager.onConfigurationChanged()
         if (isScreenInteractive && !foregroundMonitor.isSilenced) {
-            luminanceSampler.scheduleSample(immediate = false)
+            luminanceSampler.scheduleSample(afterRotation = true)
         } else {
             luminanceSampler.applySystemFallback()
         }

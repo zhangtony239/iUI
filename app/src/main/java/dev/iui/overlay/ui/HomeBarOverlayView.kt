@@ -156,7 +156,8 @@ class HomeBarOverlayView(
         val w = pillWidthPx * stretchScaleX.value
         val h = pillHeightPx
         val centerX = width * 0.5f
-        val centerY = height - restingBottomMarginPx - h * 0.5f - liftY.value
+        val maxVisualLift = (height - restingBottomMarginPx - h - dp(1f)).coerceAtLeast(0f)
+        val centerY = height - restingBottomMarginPx - h * 0.5f - liftY.value.coerceAtMost(maxVisualLift)
 
         val darkAmt = darkBarAmount.value.coerceIn(0f, 1f)
         val clampedAlpha = currentAlpha.coerceIn(0f, 1f)
@@ -204,7 +205,8 @@ class HomeBarOverlayView(
                 if (!isDragging) return false
                 velocityTracker?.addMovement(event)
                 val pullPx = (downY - event.rawY).coerceAtLeast(0f)
-                val maxLift = dp(26f)
+                val availableHeadroom = (height - restingBottomMarginPx - pillHeightPx - dp(1.5f)).coerceAtLeast(dp(4f))
+                val maxLift = minOf(dp(26f), availableHeadroom)
                 val easedLift = maxLift * tanh((pullPx / dp(42f)).toDouble()).toFloat()
                 liftY.target = easedLift
                 stretchScaleX.target = 1.045f + (easedLift / maxLift) * 0.06f
