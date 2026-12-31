@@ -59,16 +59,18 @@ class VolumeHudStateMachine(
         private const val TAU_WIDE_SWELL_OUT = 0.220f
         private const val TAU_GEOMETRY_SNAP = 0.055f // crisp ~100ms WIDE <-> NARROW
 
-        // Exact curve-fitted wide pill enter/retract constants from 120fps wide_retract_20261231_140952.mp4:
-        // - Locked aspect ratio (H/W constant ≈ 3.03) and fixed centerY
-        // - Hidden pose: scale 0.42, right edge just past x = 0 (left ≈ -(wideW * 0.42 + 4dp))
-        // - Enter: scale exp τ=0.150s (RMSE=0.0117), left exp τ=0.105s (RMSE=5.1px)
-        // - Retract: quadratic ease-in scale over 140ms (RMSE=0.0107), linear left retreat (RMSE_R=3.5px)
-        // - Full opacity throughout (no alpha fade)
+        // Exact 3D (CX, Z=scale) trajectory fitted from 120fps wide_retract_20261231_140952.mp4:
+        // - Locked aspect ratio (H/W ≈ 3.057) and fixed centerY
+        // - Hidden pose behind left bezel: Z=0.42, CX ≈ -(wideW * 0.42 * 0.5 + 2dp) (R ≈ -2dp)
+        // - Clockwise 3D loop (X leads Z on BOTH enter and retract, no alpha fade):
+        //   * Enter:   CX exp τ=105ms (RMSE=2.79px), Z exp τ=145ms (RMSE=0.0111)
+        //   * Retract: CX ease-out 1-(1-p)^1.2 (RMSE=1.24px), Z ease-in p^1.8 (RMSE=0.0082) over 140ms
         private const val WIDE_HIDDEN_SCALE = 0.42f
-        private const val TAU_WIDE_SCALE_IN = 0.150f
-        private const val TAU_WIDE_POS_IN = 0.105f
+        private const val TAU_WIDE_CX_IN = 0.105f
+        private const val TAU_WIDE_Z_IN = 0.145f
         private const val WIDE_RETRACT_DURATION_S = 0.140f
+        private const val WIDE_RETRACT_CX_POWER = 1.2f
+        private const val WIDE_RETRACT_Z_POWER = 1.8f
 
         private const val SETTLE_EPS = 0.0015f
     }
@@ -79,11 +81,13 @@ class VolumeHudStateMachine(
         return cur + (target - cur) * factor
     }
 
+    private val wideRestCenterX = wideLeftPx + wideWidthPx * 0.5f
     private val hiddenCenterX = -(wideWidthPx * 0.65f + dp(12f))
     private val hiddenLeftPx = hiddenCenterX - wideWidthPx * 0.5f
     private val hiddenWideWidthPx = wideWidthPx * WIDE_HIDDEN_SCALE
     private val hiddenWideHeightPx = baseHeightPxValue * WIDE_HIDDEN_SCALE
-    private val hiddenWideLeftPx = -(hiddenWideWidthPx + dp(4f))
+    private val hiddenWideCenterX = -(hiddenWideWidthPx * 0.5f + dp(2f))
+    private val hiddenWideLeftPx = hiddenWideCenterX - hiddenWideWidthPx * 0.5f
 
     // Exact measured one-sided polymer stretch displacements (relative to screen height)
     private val stretchLeadUpPx = screenHeightPx * 0.025f     // top stretches UP -0.025H
@@ -144,13 +148,14 @@ class VolumeHudStateMachine(
     private var baseTargetH: Float = baseHeightPxValue
     private var baseTargetLeft: Float = hiddenLeftPx
 
-    // Wide pill symmetric enter/retract state (independent of narrow slide-left retract)
+    // Wide pill 3D (CX, Z=scale) enter/retract state (independent of narrow slide-left retract)
     private var isWideEntering: Boolean = false
     private var isWideRetracting: Boolean = false
+    private var wideAnimCX: Float = hiddenWideCenterX
+    private var wideAnimZ: Float = WIDE_HIDDEN_SCALE
     private var wideRetractProgress: Float = 0f
-    private var wideRetractStartW: Float = wideWidthPx
-    private var wideRetractStartH: Float = baseHeightPxValue
-    private var wideRetractStartLeft: Float = wideLeftPx
+    private var wideRetractStartCX: Float = wideRestCenterX
+    private var wideRetractStartZ: Float = 1f
 
     // Live black bezel recess depth (0..maskMaxDepthPx) pushed from RecessedMaskOverlayView
     private var liveMaskDepthPx: Float = 0f
@@ -193,6 +198,8 @@ class VolumeHudStateMachine(
             fill.snapTo(normalizedVolume)
             onTouchabilityChanged(true)
             if (!isWideRetracting) {
+                wideAnimCX = hiddenWideCenterX
+                wideAnimZ = WIDE_HIDDEN_SCALE
                 baseCurW = hiddenWideWidthPx
                 baseCurH = hiddenWideHeightPx
                 baseCurLeft = hiddenWideLeftPx
@@ -320,12 +327,15 @@ class VolumeHudStateMachine(
         dragLabelAlphaTarget = 0f
         wideSwellTarget = 0f
         if (wasWide) {
-            // Symmetric wide pill retract: shrink proportionally (ease-in) while sliding off left edge
+            // Clockwise 3D (CX, Z) retract: shoot left rapidly in X first, then accelerate down into Z
             isWideRetracting = true
             wideRetractProgress = 0f
-            wideRetractStartW = baseCurW
-            wideRetractStartH = baseCurH
-            wideRetractStartLeft = baseCurLeft
+            val curZ = (baseCurW / wideWidthPx.coerceAtLeast(1f)).coerceIn(WIDE_HIDDEN_SCALE, 1.2f)
+            val curCX = baseCurLeft + baseCurW * 0.5f
+            wideRetractStartZ = curZ
+            wideRetractStartCX = curCX
+            wideAnimZ = curZ
+            wideAnimCX = curCX
             baseTargetW = hiddenWideWidthPx
             baseTargetH = hiddenWideHeightPx
             baseTargetLeft = hiddenWideLeftPx
@@ -349,6 +359,8 @@ class VolumeHudStateMachine(
         hitBoundaryNow = false
         isWideEntering = false
         isWideRetracting = false
+        wideAnimCX = hiddenWideCenterX
+        wideAnimZ = WIDE_HIDDEN_SCALE
         wideRetractProgress = 0f
         mode = Mode.HIDDEN
         alpha.snapTo(0f)
@@ -386,8 +398,7 @@ class VolumeHudStateMachine(
         moving = highlight.step(dt) || moving
 
         // 1. Base geometry:
-        //    - Wide retract: exact 120fps-fitted quadratic ease-in scale + linear left exit (no alpha fade)
-        //    - Wide enter: exact dual-tau exponential blossom (scale τ=150ms, left τ=105ms)
+        //    - Wide enter / retract: true 3D (CX, Z=scale) clockwise loop (X leads Z both ways, no alpha fade)
         //    - Narrow / drag / narrow retract: crisp exponential snap + zero-lag mask delta tracking
         val maskDelta = liveMaskDepthPx - prevLiveMaskDepthPx
         prevLiveMaskDepthPx = liveMaskDepthPx
@@ -395,17 +406,37 @@ class VolumeHudStateMachine(
         if (isWideRetracting) {
             wideRetractProgress = (wideRetractProgress + dt / WIDE_RETRACT_DURATION_S).coerceAtMost(1f)
             val p = wideRetractProgress
-            val sEase = p * p
-            baseCurW = wideRetractStartW + (hiddenWideWidthPx - wideRetractStartW) * sEase
-            baseCurH = wideRetractStartH + (hiddenWideHeightPx - wideRetractStartH) * sEase
-            baseCurLeft = wideRetractStartLeft + (hiddenWideLeftPx - wideRetractStartLeft) * p
+            val cxEase = 1f - Math.pow((1f - p).toDouble(), WIDE_RETRACT_CX_POWER.toDouble()).toFloat()
+            val zEase = Math.pow(p.toDouble(), WIDE_RETRACT_Z_POWER.toDouble()).toFloat()
+            wideAnimCX = wideRetractStartCX + (hiddenWideCenterX - wideRetractStartCX) * cxEase
+            wideAnimZ = wideRetractStartZ + (WIDE_HIDDEN_SCALE - wideRetractStartZ) * zEase
+            baseCurW = wideWidthPx * wideAnimZ
+            baseCurH = baseHeightPxValue * wideAnimZ
+            baseCurLeft = wideAnimCX - baseCurW * 0.5f
             if (p >= 1f) {
                 isWideRetracting = false
                 alpha.snapTo(0f)
             } else {
                 moving = true
             }
+        } else if (isWideEntering && mode == Mode.WIDE) {
+            wideAnimCX = expApproach(wideAnimCX, wideRestCenterX, dt, TAU_WIDE_CX_IN)
+            wideAnimZ = expApproach(wideAnimZ, 1f, dt, TAU_WIDE_Z_IN)
+            baseCurW = wideWidthPx * wideAnimZ
+            baseCurH = baseHeightPxValue * wideAnimZ
+            baseCurLeft = wideAnimCX - baseCurW * 0.5f
+            val cxSettled = abs(wideAnimCX - wideRestCenterX) < 0.08f
+            val zSettled = abs(wideAnimZ - 1f) < 0.001f
+            if (cxSettled) wideAnimCX = wideRestCenterX else moving = true
+            if (zSettled) wideAnimZ = 1f else moving = true
+            if (cxSettled && zSettled) {
+                baseCurW = wideWidthPx
+                baseCurH = baseHeightPxValue
+                baseCurLeft = wideLeftPx
+                isWideEntering = false
+            }
         } else {
+            isWideEntering = false
             if (mode == Mode.NARROW && maskDelta != 0f) {
                 baseCurLeft += maskDelta
                 baseTargetLeft = currentBaseLeftPx()
@@ -413,20 +444,10 @@ class VolumeHudStateMachine(
                 baseTargetLeft = currentBaseLeftPx()
             }
 
-            val sizeTau = when {
-                isWideEntering && mode == Mode.WIDE -> TAU_WIDE_SCALE_IN
-                mode == Mode.HIDDEN -> 0.090f
-                else -> TAU_GEOMETRY_SNAP
-            }
-            val posTau = when {
-                isWideEntering && mode == Mode.WIDE -> TAU_WIDE_POS_IN
-                mode == Mode.HIDDEN -> 0.090f
-                else -> TAU_GEOMETRY_SNAP
-            }
-
-            baseCurW = expApproach(baseCurW, baseTargetW, dt, sizeTau)
-            baseCurH = expApproach(baseCurH, baseTargetH, dt, sizeTau)
-            baseCurLeft = expApproach(baseCurLeft, baseTargetLeft, dt, posTau)
+            val geoTau = if (mode == Mode.HIDDEN) 0.090f else TAU_GEOMETRY_SNAP
+            baseCurW = expApproach(baseCurW, baseTargetW, dt, geoTau)
+            baseCurH = expApproach(baseCurH, baseTargetH, dt, geoTau)
+            baseCurLeft = expApproach(baseCurLeft, baseTargetLeft, dt, geoTau)
 
             if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
                 val minLeft = liveMaskDepthPx + narrowGapPx
@@ -441,9 +462,6 @@ class VolumeHudStateMachine(
             if (wSettled) baseCurW = baseTargetW else moving = true
             if (hSettled) baseCurH = baseTargetH else moving = true
             if (lSettled) baseCurLeft = baseTargetLeft else moving = true
-            if (wSettled && hSettled && lSettled) {
-                isWideEntering = false
-            }
         }
 
         // 2. Direct curve-fitted exponential polymer stretch (hardware keys, RMSE = 0.0138 match!)
