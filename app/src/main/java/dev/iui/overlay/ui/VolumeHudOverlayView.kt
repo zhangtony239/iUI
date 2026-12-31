@@ -15,8 +15,9 @@ import android.view.View
 import kotlin.math.roundToInt
 
 /**
- * Custom View hosting the procedural AGSL Liquid Glass volume capsule
- * with 120Hz spring physics, dynamic speaker/mute glyph, and direct vertical touch scrubbing.
+ * Custom View hosting the Liquid Glass volume capsule composited over Android's
+ * native system `BackgroundBlurDrawable` (with seamless fallback tint if disabled),
+ * 120Hz spring physics, dynamic speaker/mute glyph, and direct vertical touch scrubbing.
  */
 class VolumeHudOverlayView(
     context: Context,
@@ -40,6 +41,9 @@ class VolumeHudOverlayView(
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
+
+    private val blurBridge = SystemBlurBridge(context)
+    private val blurRadiusPx = dp(22f).roundToInt().coerceIn(24, 96)
 
     private val shader = RuntimeShader(LiquidGlassShaders.LIQUID_GLASS_VOLUME_AGSL)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -97,6 +101,7 @@ class VolumeHudOverlayView(
 
     fun hideImmediately() {
         isDragging = false
+        blurBridge.clear()
         stateMachine.hideImmediately()
         stopLoop()
         invalidate()
@@ -104,6 +109,7 @@ class VolumeHudOverlayView(
 
     fun destroy() {
         stopLoop()
+        blurBridge.detach()
         stateMachine.destroy()
     }
 
@@ -124,12 +130,14 @@ class VolumeHudOverlayView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        blurBridge.attach(this)
         if (stateMachine.mode != VolumeHudStateMachine.Mode.HIDDEN || stateMachine.alpha.value > 0.005f) {
             ensureLoopRunning()
         }
     }
 
     override fun onDetachedFromWindow() {
+        blurBridge.detach()
         stopLoop()
         super.onDetachedFromWindow()
     }
@@ -157,6 +165,7 @@ class VolumeHudOverlayView(
     override fun onDraw(canvas: Canvas) {
         val currentAlpha = stateMachine.alpha.value
         if (currentAlpha <= 0.003f || width <= 0 || height <= 0) {
+            blurBridge.clear()
             return
         }
 
@@ -165,19 +174,39 @@ class VolumeHudOverlayView(
         val centerX = stateMachine.centerX.value
         val centerY = height * 0.5f + stateMachine.offsetY.value
         val fillRatio = stateMachine.fill.value.coerceIn(0f, 1f)
+        val clampedAlpha = currentAlpha.coerceIn(0f, 1f)
+
+        // Inset the system blur rect by 0.5px so zero blurred pixels peek outside the dark outer bezel
+        val inset = 0.5f
+        val blurLeft = (centerX - w * 0.5f + inset).roundToInt()
+        val blurTop = (centerY - h * 0.5f + inset).roundToInt()
+        val blurRight = (centerX + w * 0.5f - inset).roundToInt()
+        val blurBottom = (centerY + h * 0.5f - inset).roundToInt()
+        val blurCornerRadius = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
+        val blurActive = blurBridge.draw(
+            canvas = canvas,
+            left = blurLeft,
+            top = blurTop,
+            right = blurRight,
+            bottom = blurBottom,
+            cornerRadius = blurCornerRadius,
+            blurRadiusPx = blurRadiusPx,
+            alpha = (clampedAlpha * 255f).roundToInt()
+        )
 
         shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
         shader.setFloatUniform("uCapsuleCenter", centerX, centerY)
         shader.setFloatUniform("uCapsuleSize", w, h)
         shader.setFloatUniform("uFill", fillRatio)
-        shader.setFloatUniform("uAlpha", currentAlpha.coerceIn(0f, 1f))
+        shader.setFloatUniform("uAlpha", clampedAlpha)
         shader.setFloatUniform("uHighlightBoost", stateMachine.highlight.value.coerceIn(0f, 1f))
         shader.setFloatUniform("uScale", (density / 2.75f).coerceIn(0.75f, 1.5f))
+        shader.setFloatUniform("uBlurActive", if (blurActive) 1f else 0f)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 
-        drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, currentAlpha)
-        drawVolumeLabel(canvas, centerX, centerY - h * 0.5f, currentAlpha)
+        drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
+        drawVolumeLabel(canvas, centerX, centerY - h * 0.5f, clampedAlpha)
     }
 
     private fun drawVolumeLabel(

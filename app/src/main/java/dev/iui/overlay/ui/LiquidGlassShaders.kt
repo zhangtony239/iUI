@@ -1,9 +1,10 @@
 package dev.iui.overlay.ui
 
 /**
- * Pure procedural AGSL shaders for iOS 27 Liquid Glass aesthetics (API 33+).
- * Zero cross-window blur, zero screenshots — crisp and consistent on every ROM.
- * All shaders output premultiplied alpha for clean Skia compositing.
+ * AGSL shaders for iOS 27 Liquid Glass aesthetics (API 33+).
+ * Volume capsule composites over native system `BackgroundBlurDrawable` (with
+ * graceful fallback tint when cross-window blur is disabled). All shaders
+ * output premultiplied alpha for clean Skia compositing.
  */
 object LiquidGlassShaders {
 
@@ -12,7 +13,8 @@ object LiquidGlassShaders {
      * `dev.idroid.panel` captures (both narrow & wide states, light & mid-tone UI):
      * - Crisp ~1.1px pill SDF anti-aliasing
      * - Measured 2D-Gaussian ambient shadow (narrow: σ=13.4px, 9.3% side / ~4.5–5.2% tip; wide: σ=30px, 7.2%)
-     * - Even smoked neutral glass track (no blotchy diagonal caustic haze)
+     * - Translucent smoked neutral glass track layered over system background blur
+     *   (automatically falls back to denser tint when `uBlurActive == 0`)
      * - Pixel-space razor-sharp (~1.3px) liquid fill boundary + thin 1px meniscus glint
      * - Directional dark refractive outer bezel (asymmetric depth, gently relieved at top crown)
      * - Concentrated top-arch glass specular crown + delicate bottom bounce & wide-pill side glint
@@ -25,6 +27,7 @@ object LiquidGlassShaders {
         uniform float uAlpha;
         uniform float uHighlightBoost;
         uniform float uScale;
+        uniform float uBlurActive;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
@@ -57,13 +60,15 @@ object LiquidGlassShaders {
             float fillPx = (halfSize.y - p.y) - fillHeight * fullH;
             float fillEdge = 1.0 - smoothstep(-0.65, 0.65, fillPx);
 
-            // Clean neutral smoked glass track (matches iOS neutral gray over white & wallpaper)
-            float3 trackRgb = float3(0.14, 0.14, 0.155);
-            float trackAlpha = 0.49;
+            // Clean neutral smoked glass track layered over system BackgroundBlurDrawable
+            // (slightly lighter tint when native blur is active so real background colors breathe through)
+            float blurOn = clamp(uBlurActive, 0.0, 1.0);
+            float3 trackRgb = mix(float3(0.14, 0.14, 0.155), float3(0.10, 0.10, 0.115), blurOn);
+            float trackAlpha = mix(0.49, 0.44, blurOn);
 
-            // Crisp milky-white translucent liquid fill (subtle icon bleed-through when expanded)
+            // Crisp milky-white translucent liquid fill (subtle blurred hue bleed-through when active)
             float3 fillRgb = float3(0.99, 0.995, 1.0);
-            float fillAlpha = 0.85;
+            float fillAlpha = mix(0.85, 0.80, blurOn);
 
             // Hairline 1px bright meniscus glint right along the top liquid edge
             float activeMen = step(0.015, fillHeight) * step(fillHeight, 0.985);

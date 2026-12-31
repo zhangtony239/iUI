@@ -30,9 +30,9 @@ This repository intentionally does **not** rely on a local Android Studio or JDK
    - Cancels and hides the volume capsule and recessed black mask.
    - Returns `false` from `AccessibilityService.onKeyEvent()` so hardware volume keys pass straight through untouched.
    - Cancels any pending luminance screenshot call.
-3. **Pure Native Views + AGSL RuntimeShader**:
+3. **Pure Native Views + System Blur + AGSL RuntimeShader**:
    - No Jetpack Compose in overlays (or app UI) — keeps APK tiny and 120Hz spring animation overhead minimal.
-   - Volume capsule uses **pure procedural AGSL simulation** (no system `blurBehind`, no screenshots).
+   - Volume capsule composites over Android's native system `BackgroundBlurDrawable` (SurfaceFlinger cross-window blur clipped to the animated capsule shape via `SystemBlurBridge`, with seamless smoked-tint fallback when disabled or unavailable), while AGSL renders the tint, liquid fill, specular crown, dark bezel, and ambient shadow.
    - `AccessibilityService.takeScreenshot()` is used **strictly** for low-frequency foreground luminance sampling behind the bottom home bar (on foreground/window change only, with settle debounce + cooldown, falling back to system `uiMode` on failure or secure/DRM windows).
 4. **Idle Power Efficiency**:
    - The `Choreographer` spring loop automatically stops once all springs settle (`0%` idle CPU).

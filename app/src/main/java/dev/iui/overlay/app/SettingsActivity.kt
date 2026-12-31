@@ -19,6 +19,7 @@ import dev.iui.overlay.R
 import dev.iui.overlay.core.IUIAccessibilityService
 import dev.iui.overlay.core.PermissionsHelper
 import dev.iui.overlay.core.RichTapHapticPlayer
+import dev.iui.overlay.ui.SystemBlurBridge
 import java.util.Locale
 
 /**
@@ -159,6 +160,7 @@ class SettingsActivity : Activity() {
             appendLine("当前前台包：$pkg")
             appendLine("iDroid 静默：${if (silenced) "静默中" else "接管中"}")
             appendLine("小白条反色：$barStyle（亮度 $lum）")
+            appendLine("背景模糊：${SystemBlurBridge.lastStatus}")
             append("马达能力：vib=$hasVib amp=$hasAmp primTick=$hasTickPrim richTap=$hasRichTap")
         }
     }
