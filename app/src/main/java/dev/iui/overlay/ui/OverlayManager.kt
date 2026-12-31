@@ -82,10 +82,10 @@ class OverlayManager(
         val wideLeft = (screenW * 0.0256f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
         val wideCenterX = wideLeft + wideW * 0.5f
 
-        val narrowW = (screenW * 0.029f).coerceIn(dp(9f).toFloat(), dp(13f).toFloat())
-        val narrowHoldW = (screenW * 0.039f).coerceIn(dp(12f).toFloat(), dp(17f).toFloat())
-        val narrowCenterX = (screenW * 0.0367f).coerceIn(dp(11f).toFloat(), dp(18f).toFloat())
-        val overshootW = (screenW * 0.0115f).coerceIn(dp(3.5f).toFloat(), dp(6f).toFloat())
+        val narrowW = (screenW * 0.024f).coerceIn(dp(7.5f).toFloat(), dp(11f).toFloat())
+        val narrowHoldW = (screenW * 0.019f).coerceIn(dp(6f).toFloat(), dp(9f).toFloat())
+        val narrowCenterX = (screenW * 0.0366f).coerceIn(dp(11f).toFloat(), dp(18f).toFloat())
+        val overshootW = (screenW * 0.0111f).coerceIn(dp(3.5f).toFloat(), dp(5.5f).toFloat())
 
         val dragW = (screenW * 0.130f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
         val dragCenterX = wideLeft + dragW * 0.5f

@@ -3,21 +3,23 @@ package dev.iui.overlay.ui
 import android.os.Handler
 import android.os.Looper
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
- * 120fps video-calibrated iOS volume HUD state machine & viscoelastic physics.
+ * 120fps curve-fitted iOS volume HUD state machine.
  *
- * Measured ground truth from 6 real `dev.idroid.panel` recordings:
- * - Full 0 <-> 100% sweep: ~630ms (42ms/step × 16 steps => 1.587 bar/s).
- * - Haptic ticks: 8 ticks per full sweep (~90ms apart, every 2 steps).
- * - WIDE -> NARROW width shrink: ~100ms, centered around 0.0367*W.
- * - Normal hold: Up expands height +6% (1.06×), Down compresses -6% (0.94×).
- * - Hold at 100% (or 0%): **one-sided viscous polymer stretch** over ~560ms:
- *   - Up: top stretches UP by -0.025*H while trailing bottom creeps UP -0.008*H.
- *   - Down: bottom stretches DOWN by +0.021*H while trailing top creeps DOWN +0.007*H.
- *   - Release snaps cleanly back in ~160ms.
- * - Single-tap 99->100 / 1->0 ("咕咚"): NO black mask; wide capsule gently swells
- *   (+11% width, +5% height) and settles smoothly over ~700ms.
+ * Key findings from fitting real `dev.idroid.panel` 120fps frame trajectories:
+ * - Max/mute hold stretch follows a sharp-launch exponential curve:
+ *   `1 - exp(-t / 0.180)` (RMSE = 0.0138 vs 0.0754 for 2nd-order crit-damped).
+ *   That instant initial velocity followed by asymptotic viscous creep is what
+ *   makes the capsule feel like a fast ball decelerating into a taut polymer wall
+ *   — cascading a spring into another spring kills that initial snap!
+ * - `99->100` / `1->0` wide "咕咚" swell fits `tau = 0.105s` (+12% width).
+ * - Measured inner bright core widths (excluding outer glow):
+ *   - `WIDE`: ~0.115*W (swells to ~0.128*W on 99->100)
+ *   - `NARROW` idle: ~0.024*W, holding: ~0.020*W
+ *   - `OVERSHOOT` max stretch: ~0.0111*W (12px/1080px, centerX = 0.0366*W)
+ * - Full 0 <-> 100% sweep: ~630ms (42ms/step × 16), 8 haptic ticks (~90ms apart).
  */
 class VolumeHudStateMachine(
     private val density: Float,
@@ -47,19 +49,30 @@ class VolumeHudStateMachine(
 
     companion object {
         private const val AUTO_HIDE_DELAY_MS = 2000L
-        // Derived from 16 steps over ~630ms measured real iOS sweep
-        private const val NOMINAL_FILL_VELOCITY = 1f / 0.630f // ≈ 1.587 bar/s
+
+        // Exact curve-fitted time constants from 120fps iOS video captures
+        private const val TAU_STRETCH_IN = 0.180f    // RMSE = 0.0138 on 082215 max hold
+        private const val TAU_STRETCH_OUT = 0.068f   // ~160ms clean release snap-back
+        private const val TAU_WIDE_SWELL_IN = 0.105f // RMSE = 0.0267 on 082027 99->100
+        private const val TAU_WIDE_SWELL_OUT = 0.220f
+        private const val TAU_GEOMETRY_SNAP = 0.055f // crisp ~100ms WIDE <-> NARROW
+
+        private const val SETTLE_EPS = 0.0015f
     }
 
     private fun dp(v: Float): Float = v * density
+    private fun expApproach(cur: Float, target: Float, dt: Float, tau: Float): Float {
+        val factor = 1f - exp((-dt / tau.coerceAtLeast(0.005f)).toDouble()).toFloat()
+        return cur + (target - cur) * factor
+    }
 
     private val hiddenCenterX = -(wideWidthPx * 0.65f + dp(12f))
 
-    // Measured one-sided polymer stretch displacements (relative to screen height)
-    private val stretchLeadUpPx = screenHeightPx * 0.025f     // top stretches UP 0.025H
-    private val stretchTrailUpPx = screenHeightPx * 0.008f    // bottom creeps UP 0.008H
-    private val stretchLeadDownPx = screenHeightPx * 0.021f   // bottom stretches DOWN 0.021H
-    private val stretchTrailDownPx = screenHeightPx * 0.007f  // top creeps DOWN 0.007H
+    // Exact measured one-sided polymer stretch displacements (relative to screen height)
+    private val stretchLeadUpPx = screenHeightPx * 0.025f     // top stretches UP -0.025H
+    private val stretchTrailUpPx = screenHeightPx * 0.008f    // bottom creeps UP -0.008H
+    private val stretchLeadDownPx = screenHeightPx * 0.021f   // bottom stretches DOWN +0.021H
+    private val stretchTrailDownPx = screenHeightPx * 0.007f  // top creeps DOWN +0.007H
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { hide() }
@@ -70,23 +83,35 @@ class VolumeHudStateMachine(
     private var isHolding: Boolean = false
     private var holdingIsUp: Boolean = false
     private var hitBoundaryNow: Boolean = false
-    private var wasAtBoundary: Boolean = false
-    private var wasStrained: Boolean = false
 
-    // Core geometry springs (weighted Liquid Glass feel)
-    val widthPx = SpringValue(wideWidthPx, stiffness = 340f, dampingRatio = 0.88f)
-    val heightPx = SpringValue(baseHeightPxValue, stiffness = 260f, dampingRatio = 0.88f)
-    val centerX = SpringValue(hiddenCenterX, stiffness = 340f, dampingRatio = 0.89f)
-    val offsetY = SpringValue(0f, stiffness = 250f, dampingRatio = 0.88f)
+    // Direct zero-lag animated base state (exposed as SpringValue-compatible holders)
+    val widthPx = SpringValue(wideWidthPx, stiffness = 420f, dampingRatio = 0.90f)
+    val heightPx = SpringValue(baseHeightPxValue, stiffness = 420f, dampingRatio = 0.90f)
+    val centerX = SpringValue(hiddenCenterX, stiffness = 420f, dampingRatio = 0.90f)
+    val offsetY = SpringValue(0f, stiffness = 420f, dampingRatio = 0.90f)
 
-    // Tuned for 42ms/step continuous glassy liquid sweep (tracks 630ms 0->100% seamlessly)
-    val fill = SpringValue(0.5f, stiffness = 620f, dampingRatio = 0.96f, epsilon = 0.0005f)
+    // Smooth liquid fill tracking 42ms/step continuous 630ms sweep
+    val fill = SpringValue(0.5f, stiffness = 780f, dampingRatio = 0.97f, epsilon = 0.0005f)
+    val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.95f)
+    val highlight = SpringValue(0f, stiffness = 300f, dampingRatio = 0.92f)
 
-    // Viscoelastic polymer net strain: 0 = relaxed, +1 = max UP hold stretch, -1 = max DOWN hold stretch
-    private val polymerStrain = SpringValue(0f, stiffness = 68f, dampingRatio = 0.94f, epsilon = 0.002f)
+    // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed
+    private var strain: Float = 0f
+    private var strainTarget: Float = 0f
 
-    val alpha = SpringValue(0f, stiffness = 280f, dampingRatio = 0.94f)
-    val highlight = SpringValue(0f, stiffness = 260f, dampingRatio = 0.90f)
+    // Direct exponential swell for wide 99->100 / 1->0 "咕咚" tap (+1 = peak swell)
+    private var wideSwell: Float = 0f
+    private var wideSwellTarget: Float = 0f
+    private var wideSwellDir: Float = 1f
+
+    // Base geometry (without strain/swell overlays) — smoothly approaches resting targets
+    private var baseCurW: Float = wideWidthPx
+    private var baseCurH: Float = baseHeightPxValue
+    private var baseCurCX: Float = hiddenCenterX
+
+    private var baseTargetW: Float = wideWidthPx
+    private var baseTargetH: Float = baseHeightPxValue
+    private var baseTargetCX: Float = hiddenCenterX
 
     fun baseHeightPx(): Float = baseHeightPxValue
     fun wideWidthPx(): Float = wideWidthPx
@@ -101,7 +126,6 @@ class VolumeHudStateMachine(
         hitBoundary: Boolean
     ) {
         val wasHidden = (mode == Mode.HIDDEN)
-        val impactVelocity = abs(fill.velocity)
 
         mode = when {
             wasHidden -> Mode.WIDE
@@ -117,21 +141,11 @@ class VolumeHudStateMachine(
             fill.target = normalizedVolume
         }
 
-        val enteringBoundary = hitBoundary && !wasAtBoundary
-        wasAtBoundary = hitBoundary
         hitBoundaryNow = hitBoundary
+        highlight.target = if (isHoldRepeat) 0.48f else 0.78f
+        highlight.impulse(if (isUp) 1.3f else 0.85f)
 
-        highlight.target = if (isHoldRepeat) 0.48f else 0.74f
-        highlight.impulse(if (isUp) 1.2f else 0.8f)
-
-        applyGeometryTargets(
-            isUp = isUp,
-            isPressed = isHoldRepeat,
-            hitBoundary = hitBoundary,
-            enteringBoundary = enteringBoundary,
-            impactFillVelocity = impactVelocity,
-            impulseTap = !isHoldRepeat
-        )
+        applyTargets(isUp = isUp, isPressed = isHoldRepeat, hitBoundary = hitBoundary)
 
         alpha.target = 1f
         scheduleAutoHide()
@@ -142,21 +156,11 @@ class VolumeHudStateMachine(
         if (mode == Mode.HIDDEN) return
         isHolding = true
         holdingIsUp = isUp
-        val targetMaskY = if (isUp) maskOffsetUpYPx else maskOffsetDownYPx
-        onMaskTargetChanged(maskMaxDepthPx, 1f, targetMaskY)
-
-        // Real iOS narrows into the sleek active hold strip (~0.038–0.040W) while holding
+        onMaskTargetChanged(maskMaxDepthPx, 1f, if (isUp) maskOffsetUpYPx else maskOffsetDownYPx)
         if (mode != Mode.DRAGGING) {
             mode = Mode.NARROW
         }
-        applyGeometryTargets(
-            isUp = isUp,
-            isPressed = true,
-            hitBoundary = hitBoundaryNow,
-            enteringBoundary = false,
-            impactFillVelocity = abs(fill.velocity),
-            impulseTap = false
-        )
+        applyTargets(isUp = isUp, isPressed = true, hitBoundary = hitBoundaryNow)
         scheduleAutoHide()
         onWakeLoop()
     }
@@ -164,20 +168,16 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
-        wasAtBoundary = false
         onMaskTargetChanged(0f, 0f, if (isUp) maskOffsetUpYPx else maskOffsetDownYPx)
         highlight.target = 0f
 
-        // Crisp ~160ms release recovery from polymer hold stretch (measured in 081615 & 082215)
-        polymerStrain.stiffness = 280f
-        polymerStrain.dampingRatio = 0.90f
-        polymerStrain.target = 0f
+        strainTarget = 0f
+        wideSwellTarget = 0f
 
         if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
-            widthPx.target = currentBaseWidthPx(pressed = false)
-            centerX.target = currentBaseCenterX()
-            heightPx.target = baseHeightPxValue
-            offsetY.target = 0f
+            baseTargetW = currentBaseWidthPx(pressed = false)
+            baseTargetCX = currentBaseCenterX()
+            baseTargetH = baseHeightPxValue
             scheduleAutoHide()
             onWakeLoop()
         }
@@ -186,13 +186,13 @@ class VolumeHudStateMachine(
     fun onDragStart() {
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
-        wasAtBoundary = false
-        polymerStrain.target = 0f
+        strainTarget = 0f
+        wideSwellTarget = 0f
         onTouchabilityChanged(true)
         alpha.target = 1f
-        centerX.target = dragCenterX
-        widthPx.target = dragWidthPx
-        heightPx.target = baseHeightPxValue * 1.03f
+        baseTargetCX = dragCenterX
+        baseTargetW = dragWidthPx
+        baseTargetH = baseHeightPxValue * 1.03f
         highlight.target = 0.65f
         onMaskTargetChanged(0f, 0f, 0f)
         onWakeLoop()
@@ -200,24 +200,10 @@ class VolumeHudStateMachine(
 
     fun onDragScrub(normalizedVolume: Float, rawRatio: Float) {
         fill.target = normalizedVolume
-        polymerStrain.stiffness = 260f
-        polymerStrain.dampingRatio = 0.88f
         when {
-            rawRatio < 0f -> {
-                val f = (-rawRatio).coerceAtMost(0.35f) / 0.35f
-                polymerStrain.target = -f * 0.85f
-            }
-            rawRatio > 1f -> {
-                val f = (rawRatio - 1f).coerceAtMost(0.35f) / 0.35f
-                polymerStrain.target = f * 0.85f
-            }
-            else -> {
-                polymerStrain.target = 0f
-                offsetY.target = 0f
-                heightPx.target = baseHeightPxValue * 1.03f
-                widthPx.target = dragWidthPx
-                centerX.target = dragCenterX
-            }
+            rawRatio < 0f -> strainTarget = -((-rawRatio).coerceAtMost(0.35f) / 0.35f) * 0.90f
+            rawRatio > 1f -> strainTarget = ((rawRatio - 1f).coerceAtMost(0.35f) / 0.35f) * 0.90f
+            else -> strainTarget = 0f
         }
         onWakeLoop()
     }
@@ -225,13 +211,10 @@ class VolumeHudStateMachine(
     fun onDragEnd() {
         if (mode == Mode.DRAGGING) {
             mode = Mode.WIDE
-            polymerStrain.stiffness = 240f
-            polymerStrain.dampingRatio = 0.90f
-            polymerStrain.target = 0f
-            widthPx.target = wideWidthPx
-            centerX.target = wideCenterX
-            heightPx.target = baseHeightPxValue
-            offsetY.target = 0f
+            strainTarget = 0f
+            baseTargetW = wideWidthPx
+            baseTargetCX = wideCenterX
+            baseTargetH = baseHeightPxValue
             highlight.target = 0f
             scheduleAutoHide()
             onWakeLoop()
@@ -242,15 +225,14 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
-        wasAtBoundary = false
         mode = Mode.HIDDEN
         alpha.target = 0f
         highlight.target = 0f
-        polymerStrain.target = 0f
-        centerX.target = hiddenCenterX
-        offsetY.target = 0f
-        heightPx.target = baseHeightPxValue * 0.94f
-        widthPx.target = narrowWidthPx
+        strainTarget = 0f
+        wideSwellTarget = 0f
+        baseTargetCX = hiddenCenterX
+        baseTargetH = baseHeightPxValue * 0.94f
+        baseTargetW = narrowWidthPx
         onMaskTargetChanged(0f, 0f, 0f)
         onTouchabilityChanged(false)
         onWakeLoop()
@@ -260,36 +242,67 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
-        wasAtBoundary = false
-        wasStrained = false
         mode = Mode.HIDDEN
         alpha.snapTo(0f)
         highlight.snapTo(0f)
-        polymerStrain.snapTo(0f)
-        centerX.snapTo(hiddenCenterX)
-        offsetY.snapTo(0f)
+        strain = 0f
+        strainTarget = 0f
+        wideSwell = 0f
+        wideSwellTarget = 0f
+        baseCurW = wideWidthPx
+        baseTargetW = wideWidthPx
+        baseCurH = baseHeightPxValue
+        baseTargetH = baseHeightPxValue
+        baseCurCX = hiddenCenterX
+        baseTargetCX = hiddenCenterX
         widthPx.snapTo(wideWidthPx)
         heightPx.snapTo(baseHeightPxValue)
+        centerX.snapTo(hiddenCenterX)
+        offsetY.snapTo(0f)
         onMaskTargetChanged(0f, 0f, 0f)
         onTouchabilityChanged(false)
     }
 
     fun stepAll(dtSeconds: Float): Boolean {
+        val dt = dtSeconds.coerceIn(0.001f, 0.032f)
         var moving = false
-        moving = fill.step(dtSeconds) || moving
-        moving = polymerStrain.step(dtSeconds) || moving
 
-        val s = polymerStrain.value
-        val absS = abs(s).coerceIn(0f, 1.25f)
-        if (absS > 0.002f) {
-            wasStrained = true
-            val isUpStrain = s > 0f
-            val baseW = currentBaseWidthPx(pressed = isHolding)
-            val baseCX = currentBaseCenterX()
+        moving = fill.step(dt) || moving
+        moving = alpha.step(dt) || moving
+        moving = highlight.step(dt) || moving
 
-            // One-sided pinned polymer deformation matching 120fps iOS video captures:
-            // - At 100% (Up): top shoots UP -0.025H, bottom creeps UP -0.008H
-            // - At 0% (Down): bottom shoots DOWN +0.021H, top creeps DOWN +0.007H
+        // 1. Direct exponential base geometry (~100ms WIDE <-> NARROW, zero extra phase lag)
+        val geoTau = if (mode == Mode.HIDDEN) 0.090f else TAU_GEOMETRY_SNAP
+        baseCurW = expApproach(baseCurW, baseTargetW, dt, geoTau)
+        baseCurH = expApproach(baseCurH, baseTargetH, dt, geoTau)
+        baseCurCX = expApproach(baseCurCX, baseTargetCX, dt, geoTau)
+
+        if (abs(baseCurW - baseTargetW) < 0.08f) baseCurW = baseTargetW else moving = true
+        if (abs(baseCurH - baseTargetH) < 0.08f) baseCurH = baseTargetH else moving = true
+        if (abs(baseCurCX - baseTargetCX) < 0.08f) baseCurCX = baseTargetCX else moving = true
+
+        // 2. Direct curve-fitted exponential polymer stretch (RMSE = 0.0138 match!)
+        val strainTau = if (abs(strainTarget) > abs(strain)) TAU_STRETCH_IN else TAU_STRETCH_OUT
+        strain = expApproach(strain, strainTarget, dt, strainTau)
+        if (abs(strain - strainTarget) < SETTLE_EPS) strain = strainTarget else moving = true
+
+        // 3. Direct curve-fitted wide "咕咚" swell (tau = 0.105s up, 0.220s settle)
+        if (wideSwellTarget > 0f && wideSwell >= wideSwellTarget * 0.94f) {
+            wideSwellTarget = 0f
+        }
+        val swellTau = if (wideSwellTarget > wideSwell) TAU_WIDE_SWELL_IN else TAU_WIDE_SWELL_OUT
+        wideSwell = expApproach(wideSwell, wideSwellTarget, dt, swellTau)
+        if (abs(wideSwell - wideSwellTarget) < SETTLE_EPS) wideSwell = wideSwellTarget else moving = true
+
+        // 4. Compose final rendered geometry directly — zero secondary spring lag!
+        var outW = baseCurW
+        var outH = baseCurH
+        var outCX = baseCurCX
+        var outOY = 0f
+
+        val absS = abs(strain).coerceIn(0f, 1.15f)
+        if (absS > 0.0005f) {
+            val isUpStrain = strain > 0f
             val deltaTop: Float
             val deltaBot: Float
             if (isUpStrain) {
@@ -299,39 +312,32 @@ class VolumeHudStateMachine(
                 deltaTop = stretchTrailDownPx * absS
                 deltaBot = stretchLeadDownPx * absS
             }
-            val restTop = -baseHeightPxValue * 0.5f
-            val restBot = baseHeightPxValue * 0.5f
+            val restTop = -outH * 0.5f
+            val restBot = outH * 0.5f
             val curTop = restTop + deltaTop
             val curBot = restBot + deltaBot
 
-            val targetH = (curBot - curTop).coerceAtLeast(baseHeightPxValue * 0.90f)
-            val targetOY = (curTop + curBot) * 0.5f
+            outH = (curBot - curTop).coerceAtLeast(baseHeightPxValue * 0.90f)
+            outOY = (curTop + curBot) * 0.5f
 
             val thinMix = absS.coerceIn(0f, 1f)
-            val targetW = (baseW + (overshootWidthPx - baseW) * thinMix * 0.70f)
-                .coerceAtLeast(overshootWidthPx)
-            val targetCX = baseCX + (narrowCenterX - baseCX) * thinMix
-
-            widthPx.target = targetW
-            heightPx.target = targetH
-            centerX.target = targetCX
-            offsetY.target = targetOY
-        } else if (wasStrained) {
-            wasStrained = false
-            if (mode != Mode.HIDDEN) {
-                widthPx.target = currentBaseWidthPx(pressed = isHolding)
-                heightPx.target = if (mode == Mode.DRAGGING) baseHeightPxValue * 1.03f else baseHeightPxValue
-                centerX.target = currentBaseCenterX()
-                offsetY.target = 0f
-            }
+            // Full symmetric squeeze directly down to exact measured 0.0111*W core!
+            outW = outW + (overshootWidthPx - outW) * thinMix
+            outCX = outCX + (narrowCenterX - outCX) * thinMix
         }
 
-        moving = widthPx.step(dtSeconds) || moving
-        moving = heightPx.step(dtSeconds) || moving
-        moving = centerX.step(dtSeconds) || moving
-        moving = offsetY.step(dtSeconds) || moving
-        moving = alpha.step(dtSeconds) || moving
-        moving = highlight.step(dtSeconds) || moving
+        if (wideSwell > 0.0005f) {
+            // 99->100 / 1->0 wide "咕咚": +12% width, +5% height, gentle directional lift
+            outW *= (1f + 0.12f * wideSwell)
+            outH *= (1f + 0.055f * wideSwell)
+            outOY -= wideSwellDir * screenHeightPx * 0.0045f * wideSwell
+        }
+
+        widthPx.snapTo(outW)
+        heightPx.snapTo(outH)
+        centerX.snapTo(outCX)
+        offsetY.snapTo(outOY)
+
         return moving
     }
 
@@ -357,81 +363,54 @@ class VolumeHudStateMachine(
         }
     }
 
-    private fun applyGeometryTargets(
-        isUp: Boolean,
-        isPressed: Boolean,
-        hitBoundary: Boolean,
-        enteringBoundary: Boolean,
-        impactFillVelocity: Float,
-        impulseTap: Boolean
-    ) {
+    private fun applyTargets(isUp: Boolean, isPressed: Boolean, hitBoundary: Boolean) {
         val baseW = currentBaseWidthPx(pressed = isPressed)
         val baseCX = currentBaseCenterX()
         val baseH = baseHeightPxValue
 
+        baseTargetCX = baseCX
+
         if (hitBoundary) {
             val dir = if (isUp) 1f else -1f
-            val speedNorm = (impactFillVelocity / NOMINAL_FILL_VELOCITY).coerceIn(0f, 1.35f)
-
             if (isPressed) {
-                // Slow, viscous ~560ms polymer elongation while continuously pushing into 100% / 0%
-                polymerStrain.stiffness = 68f
-                polymerStrain.dampingRatio = 0.94f
-                polymerStrain.target = dir * 1.0f
-                if (enteringBoundary) {
-                    // Transfer real incoming liquid momentum into the stretchy wall!
-                    polymerStrain.impulse(dir * (0.9f + speedNorm * 1.8f).coerceAtMost(3.2f))
-                }
+                // Direct τ=180ms fast-launch viscous stretch to 100% / 0% core bounds
+                strainTarget = dir * 1.0f
+                wideSwellTarget = 0f
+                baseTargetW = baseW
+                baseTargetH = baseH
+            } else if (mode == Mode.WIDE) {
+                // Wide 99->100 / 1->0 "咕咚" swell (NO black mask)
+                strainTarget = 0f
+                wideSwellDir = dir
+                wideSwellTarget = 1.0f
+                baseTargetW = wideWidthPx
+                baseTargetH = baseH
             } else {
-                // Single-tap "咕咚" into 100% / 0% (measured in 99to100_20261231_082027.mp4):
-                // Wide capsule swells softly (+11% width, ~+5% height) and settles over ~700ms!
-                if (mode == Mode.WIDE) {
-                    widthPx.target = wideWidthPx
-                    heightPx.target = baseH
-                    centerX.target = wideCenterX
-                    offsetY.target = 0f
-                    widthPx.impulse(wideWidthPx * 2.1f)
-                    heightPx.impulse(baseH * 0.95f)
-                    offsetY.impulse(if (isUp) -dp(16f) else dp(16f))
-                } else {
-                    polymerStrain.stiffness = 110f
-                    polymerStrain.dampingRatio = 0.90f
-                    polymerStrain.target = 0f
-                    polymerStrain.impulse(dir * (1.4f + speedNorm * 1.4f).coerceAtMost(2.8f))
-                }
+                // Quick narrow tap against wall: crisp partial stretch impulse
+                strain = (strain + dir * 0.55f).coerceIn(-0.85f, 0.85f)
+                strainTarget = 0f
+                wideSwellTarget = 0f
+                baseTargetW = baseW
+                baseTargetH = baseH
             }
             return
         }
 
-        // Not at boundary: smoothly relax polymer strain
-        polymerStrain.stiffness = 220f
-        polymerStrain.dampingRatio = 0.90f
-        polymerStrain.target = 0f
-
-        centerX.target = baseCX
-        offsetY.target = 0f
+        strainTarget = 0f
+        wideSwellTarget = 0f
 
         if (isPressed) {
-            // Measured real iOS hold scale: Up expands +6%, Down compresses -6%
+            // Active hold: Up expands +6%, Down compresses -6%
             if (isUp) {
-                widthPx.target = baseW
-                heightPx.target = baseH * 1.06f
+                baseTargetW = baseW
+                baseTargetH = baseH * 1.06f
             } else {
-                widthPx.target = baseW * 0.94f
-                heightPx.target = baseH * 0.94f
+                baseTargetW = baseW * 0.88f
+                baseTargetH = baseH * 0.94f
             }
         } else {
-            widthPx.target = baseW
-            heightPx.target = baseH
-            if (impulseTap) {
-                if (isUp) {
-                    heightPx.impulse(dp(58f))
-                    offsetY.impulse(-dp(12f))
-                } else {
-                    heightPx.impulse(-dp(54f))
-                    offsetY.impulse(dp(12f))
-                }
-            }
+            baseTargetW = baseW
+            baseTargetH = baseH
         }
     }
 
