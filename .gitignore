@@ -17,4 +17,8 @@ Thumbs.db
 *.tmp
 *.log
 
+# Local calibration captures
+recordings/
+*.pyc
+
 # NOTE: signing/iui-static.p12 is intentionally TRACKED for static CI/Release APK signing.
