@@ -142,30 +142,32 @@ object LiquidGlassShaders {
     """
 
     /**
-     * Left-edge flat-topped subtle recessed black bezel mask (iOS-style):
-     * stays dead-flat straight across the button span with gentle C2 smootherstep
-     * rounded shoulders tapering back into the edge bezel (not a pointy wedge).
+     * Two independent solid-black left-edge bezel recesses (Volume Up & Volume Down).
+     * Slides strictly horizontally out of the screen edge with 100% solid opacity
+     * (no alpha fade / no ghosting, and zero vertical sliding between buttons).
      */
     const val RECESSED_MASK_AGSL: String = """
         uniform float2 uSize;
-        uniform float uCenterY;
+        uniform float uCenterUpY;
+        uniform float uCenterDownY;
         uniform float uHalfHeight;
-        uniform float uDepth;
-        uniform float uIntensity;
+        uniform float uDepthUp;
+        uniform float uDepthDown;
+
+        float plateauProfile(float y, float centerY, float halfH) {
+            float ay = abs(y - centerY);
+            float flatHalf = halfH * 0.60;
+            float shoulder = max(halfH - flatHalf, 1.0);
+            float t = clamp((ay - flatHalf) / shoulder, 0.0, 1.0);
+            return 1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        }
 
         half4 main(float2 fragCoord) {
-            float ay = abs(fragCoord.y - uCenterY);
-            float flatHalf = uHalfHeight * 0.60;
-            float shoulder = max(uHalfHeight - flatHalf, 1.0);
-            float t = clamp((ay - flatHalf) / shoulder, 0.0, 1.0);
-            // Quintic smootherstep for silky C2 flat-plateau-to-bezel transition
-            float profile = 1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-
-            float edgeX = uDepth * profile;
-            float solid = 1.0 - smoothstep(edgeX - 0.75, edgeX + 0.75, fragCoord.x);
-
-            float alpha = clamp(solid, 0.0, 1.0) * clamp(uIntensity, 0.0, 1.0);
-            return half4(0.0, 0.0, 0.0, alpha);
+            float pUp = plateauProfile(fragCoord.y, uCenterUpY, uHalfHeight);
+            float pDown = plateauProfile(fragCoord.y, uCenterDownY, uHalfHeight);
+            float edgeX = max(uDepthUp * pUp, uDepthDown * pDown);
+            float solid = 1.0 - smoothstep(edgeX - 0.65, edgeX + 0.65, fragCoord.x);
+            return half4(0.0, 0.0, 0.0, clamp(solid, 0.0, 1.0));
         }
     """
 }

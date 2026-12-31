@@ -112,7 +112,12 @@ class OverlayManager(
             x = 0
             y = volumeTopY
         }
-        val mask = RecessedMaskOverlayView(service, maskHalfHeightPx = maskHalfHeight)
+        val mask = RecessedMaskOverlayView(
+            context = service,
+            maskHalfHeightPx = maskHalfHeight,
+            maskOffsetUpYPx = maskOffsetUpY,
+            maskOffsetDownYPx = maskOffsetDownY
+        )
 
         // 3. Volume HUD capsule (starts NOT_TOUCHABLE so zero left-edge interference when hidden)
         val volLp = createBaseParams(
@@ -137,11 +142,9 @@ class OverlayManager(
             dragCenterX = dragCenterX,
             screenHeightPx = screenH.toFloat(),
             maskMaxDepthPx = maskMaxDepth,
-            maskOffsetUpYPx = maskOffsetUpY,
-            maskOffsetDownYPx = maskOffsetDownY,
-            onMaskTargetChanged = { depthPx, intensity, offsetY ->
+            onMaskTargetsChanged = { depthUpPx, depthDownPx ->
                 if (!silenced && screenInteractive) {
-                    mask.setTarget(depthPx, intensity, offsetY)
+                    mask.setButtonTargets(depthUpPx, depthDownPx)
                 }
             },
             onTouchabilityChanged = { touchable ->

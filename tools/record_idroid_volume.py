@@ -109,6 +109,7 @@ def main() -> None:
     parser.add_argument("label", choices=["0to100", "100to0", "99to100"], nargs="?", default="0to100")
     parser.add_argument("--duration", type=float, default=None, help="Seconds to record (default: 6s, or 3s for 99to100)")
     parser.add_argument("--no-video", action="store_true", help="Skip MP4 screen recording")
+    parser.add_argument("--dmesg", action="store_true", help="Also capture kernel dmesg lines (requires adb root on most ROMs)")
     parser.add_argument("--out", type=Path, default=Path("recordings"))
     args = parser.parse_args()
     if args.duration is None:
@@ -170,7 +171,35 @@ def main() -> None:
     log_thread = threading.Thread(target=read_stream, args=(log_proc, log_chunks), daemon=True)
     log_thread.start()
 
-    # 3. Screen recording (optional)
+    # 0. Snapshot qcom-haptics sysfs calibration values (best-effort, read-only)
+    haptics_sysfs_cmd = (
+        "head -n 20 /sys/class/qcom-haptics/lra_frequency_hz "
+        "/sys/class/qcom-haptics/mi_f0_check "
+        "/sys/class/qcom-haptics/mi_vmax_ctrl "
+        "/sys/class/qcom-haptics/mi_custom_vmax_ctrl "
+        "/sys/class/qcom-haptics/primitive_duration "
+        "/sys/class/qcom-haptics/lra_impedance 2>&1"
+    )
+    haptics_sysfs = run_adb("shell", haptics_sysfs_cmd).stdout
+    sysfs_path = prefix.with_name(f"{prefix.name}_haptics_sysfs.txt")
+    sysfs_path.write_text(haptics_sysfs, encoding="utf-8")
+
+    # 3. Optional kernel dmesg stream for low-level qcom-haptics / richtap events
+    dmesg_chunks: list[str] = []
+    dmesg_proc: subprocess.Popen[str] | None = None
+    if args.dmesg:
+        dmesg_proc = subprocess.Popen(
+            ["adb", "shell", "dmesg", "-w"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        dmesg_thread = threading.Thread(target=read_stream, args=(dmesg_proc, dmesg_chunks), daemon=True)
+        dmesg_thread.start()
+
+    # 4. Screen recording (optional)
     vid_proc: subprocess.Popen[str] | None = None
     if not args.no_video:
         vid_limit = max(3, int(round(args.duration)))
@@ -189,7 +218,9 @@ def main() -> None:
         time.sleep(args.duration)
     finally:
         stop_flag.set()
-        for p in (key_proc, log_proc):
+        for p in (key_proc, log_proc, dmesg_proc):
+            if p is None:
+                continue
             try:
                 p.terminate()
                 p.wait(timeout=2)
@@ -234,6 +265,14 @@ def main() -> None:
     log_path = prefix.with_name(f"{prefix.name}_logcat_filtered.txt")
     log_path.write_text("".join(filtered_logs), encoding="utf-8")
 
+    dmesg_path_str: str | None = None
+    if args.dmesg:
+        pat_dm = re.compile(r"haptic|vibrat|qcom|lra|richtap|vmax|f0|awinic", re.IGNORECASE)
+        filtered_dm = [ln for ln in dmesg_chunks if pat_dm.search(ln)]
+        dm_path = prefix.with_name(f"{prefix.name}_dmesg_haptics.txt")
+        dm_path.write_text("".join(filtered_dm), encoding="utf-8")
+        dmesg_path_str = str(dm_path)
+
     key_events = parse_key_events("".join(key_chunks))
     vib_ts = extract_idroid_timestamps_ms(new_vib)
     vib_dts = [vib_ts[i + 1] - vib_ts[i] for i in range(len(vib_ts) - 1)]
@@ -262,6 +301,8 @@ def main() -> None:
             "vibrator_dump": str(vib_dump_path),
             "keys_raw": str(key_raw_path),
             "logcat_filtered": str(log_path),
+            "haptics_sysfs": str(sysfs_path),
+            "dmesg_haptics": dmesg_path_str,
             "video": str(prefix.with_suffix(".mp4")) if not args.no_video else None,
         },
     }

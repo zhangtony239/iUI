@@ -6,16 +6,30 @@ import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.view.Choreographer
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.exp
 
 /**
- * Non-touchable left-edge View rendering the subtle flat-topped black bezel
- * recess aligned to the physical Volume Up or Volume Down button position
- * during sustained hold.
+ * Non-touchable left-edge View rendering two completely independent, 100% solid
+ * black bezel recesses aligned to Volume Up and Volume Down.
+ *
+ * - Slides straight horizontally in/out from `x = 0` (zero opacity fade / ghosting).
+ * - Zero vertical sliding between buttons: switching Down <-> Up retracts one
+ *   straight back into the bezel while the other slides independently out.
  */
 class RecessedMaskOverlayView(
     context: Context,
-    private val maskHalfHeightPx: Float
+    private val maskHalfHeightPx: Float,
+    private val maskOffsetUpYPx: Float,
+    private val maskOffsetDownYPx: Float
 ) : View(context), Choreographer.FrameCallback {
+
+    companion object {
+        // Measured from 120fps captures: attack ~140ms, release ~107ms
+        private const val TAU_SLIDE_IN = 0.056f
+        private const val TAU_SLIDE_OUT = 0.042f
+        private const val EPS_PX = 0.05f
+    }
 
     private val shader = RuntimeShader(LiquidGlassShaders.RECESSED_MASK_AGSL)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -26,9 +40,10 @@ class RecessedMaskOverlayView(
     private var loopRunning = false
     private var lastFrameNanos = 0L
 
-    private val depthPx = SpringValue(0f, stiffness = 360f, dampingRatio = 0.90f, epsilon = 0.05f)
-    private val intensity = SpringValue(0f, stiffness = 390f, dampingRatio = 0.92f, epsilon = 0.004f)
-    private val centerOffsetY = SpringValue(0f, stiffness = 320f, dampingRatio = 0.88f, epsilon = 0.1f)
+    private var depthUp: Float = 0f
+    private var depthUpTarget: Float = 0f
+    private var depthDown: Float = 0f
+    private var depthDownTarget: Float = 0f
 
     init {
         isClickable = false
@@ -36,28 +51,28 @@ class RecessedMaskOverlayView(
         setWillNotDraw(false)
     }
 
-    fun setTarget(targetDepthPx: Float, targetIntensity: Float, targetOffsetY: Float) {
-        if (targetIntensity > 0.05f && intensity.value <= 0.03f) {
-            // Starting fresh from hidden: snap directly to the pressed button's Y
-            centerOffsetY.snapTo(targetOffsetY)
-        } else if (targetIntensity > 0.05f) {
-            centerOffsetY.target = targetOffsetY
-        }
-        depthPx.target = targetDepthPx
-        intensity.target = targetIntensity
+    fun setButtonTargets(targetDepthUpPx: Float, targetDepthDownPx: Float) {
+        depthUpTarget = targetDepthUpPx
+        depthDownTarget = targetDepthDownPx
         ensureLoopRunning()
     }
 
     fun hideImmediately() {
-        depthPx.snapTo(0f)
-        intensity.snapTo(0f)
-        centerOffsetY.snapTo(0f)
+        depthUp = 0f
+        depthUpTarget = 0f
+        depthDown = 0f
+        depthDownTarget = 0f
         stopLoop()
         invalidate()
     }
 
     fun destroy() {
         stopLoop()
+    }
+
+    private fun expApproach(cur: Float, target: Float, dt: Float, tau: Float): Float {
+        val factor = 1f - exp((-dt / tau).toDouble()).toFloat()
+        return cur + (target - cur) * factor
     }
 
     private fun ensureLoopRunning() {
@@ -90,12 +105,19 @@ class RecessedMaskOverlayView(
         }
         lastFrameNanos = frameTimeNanos
 
-        val m1 = depthPx.step(dt)
-        val m2 = intensity.step(dt)
-        val m3 = centerOffsetY.step(dt)
+        var moving = false
+
+        val tauUp = if (depthUpTarget > depthUp) TAU_SLIDE_IN else TAU_SLIDE_OUT
+        depthUp = expApproach(depthUp, depthUpTarget, dt, tauUp)
+        if (abs(depthUp - depthUpTarget) < EPS_PX) depthUp = depthUpTarget else moving = true
+
+        val tauDown = if (depthDownTarget > depthDown) TAU_SLIDE_IN else TAU_SLIDE_OUT
+        depthDown = expApproach(depthDown, depthDownTarget, dt, tauDown)
+        if (abs(depthDown - depthDownTarget) < EPS_PX) depthDown = depthDownTarget else moving = true
+
         invalidate()
 
-        if (m1 || m2 || m3) {
+        if (moving) {
             choreographer.postFrameCallback(this)
         } else {
             loopRunning = false
@@ -103,17 +125,17 @@ class RecessedMaskOverlayView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val alpha = intensity.value
-        val depth = depthPx.value
-        if (alpha <= 0.004f || depth <= 0.1f || width <= 0 || height <= 0) {
+        if ((depthUp <= 0.05f && depthDown <= 0.05f) || width <= 0 || height <= 0) {
             return
         }
 
+        val midY = height * 0.5f
         shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
-        shader.setFloatUniform("uCenterY", height * 0.5f + centerOffsetY.value)
+        shader.setFloatUniform("uCenterUpY", midY + maskOffsetUpYPx)
+        shader.setFloatUniform("uCenterDownY", midY + maskOffsetDownYPx)
         shader.setFloatUniform("uHalfHeight", maskHalfHeightPx)
-        shader.setFloatUniform("uDepth", depth)
-        shader.setFloatUniform("uIntensity", alpha.coerceIn(0f, 1f))
+        shader.setFloatUniform("uDepthUp", depthUp.coerceAtLeast(0f))
+        shader.setFloatUniform("uDepthDown", depthDown.coerceAtLeast(0f))
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }

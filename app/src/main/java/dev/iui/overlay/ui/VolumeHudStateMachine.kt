@@ -34,10 +34,8 @@ class VolumeHudStateMachine(
     private val dragCenterX: Float,
     private val screenHeightPx: Float,
     private val maskMaxDepthPx: Float,
-    private val maskOffsetUpYPx: Float,
-    private val maskOffsetDownYPx: Float,
     private val onWakeLoop: () -> Unit,
-    private val onMaskTargetChanged: (depthPx: Float, intensity: Float, offsetY: Float) -> Unit,
+    private val onMaskTargetsChanged: (depthUpPx: Float, depthDownPx: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit
 ) {
     enum class Mode {
@@ -156,7 +154,11 @@ class VolumeHudStateMachine(
         if (mode == Mode.HIDDEN) return
         isHolding = true
         holdingIsUp = isUp
-        onMaskTargetChanged(maskMaxDepthPx, 1f, if (isUp) maskOffsetUpYPx else maskOffsetDownYPx)
+        if (isUp) {
+            onMaskTargetsChanged(maskMaxDepthPx, 0f)
+        } else {
+            onMaskTargetsChanged(0f, maskMaxDepthPx)
+        }
         if (mode != Mode.DRAGGING) {
             mode = Mode.NARROW
         }
@@ -168,7 +170,7 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
-        onMaskTargetChanged(0f, 0f, if (isUp) maskOffsetUpYPx else maskOffsetDownYPx)
+        onMaskTargetsChanged(0f, 0f)
         highlight.target = 0f
 
         strainTarget = 0f
@@ -194,7 +196,7 @@ class VolumeHudStateMachine(
         baseTargetW = dragWidthPx
         baseTargetH = baseHeightPxValue * 1.03f
         highlight.target = 0.65f
-        onMaskTargetChanged(0f, 0f, 0f)
+        onMaskTargetsChanged(0f, 0f)
         onWakeLoop()
     }
 
@@ -233,7 +235,7 @@ class VolumeHudStateMachine(
         baseTargetCX = hiddenCenterX
         baseTargetH = baseHeightPxValue * 0.94f
         baseTargetW = narrowWidthPx
-        onMaskTargetChanged(0f, 0f, 0f)
+        onMaskTargetsChanged(0f, 0f)
         onTouchabilityChanged(false)
         onWakeLoop()
     }
@@ -259,7 +261,7 @@ class VolumeHudStateMachine(
         heightPx.snapTo(baseHeightPxValue)
         centerX.snapTo(hiddenCenterX)
         offsetY.snapTo(0f)
-        onMaskTargetChanged(0f, 0f, 0f)
+        onMaskTargetsChanged(0f, 0f)
         onTouchabilityChanged(false)
     }
 

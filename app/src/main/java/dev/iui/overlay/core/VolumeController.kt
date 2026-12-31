@@ -68,7 +68,6 @@ class VolumeController(
     private var holdStartedDispatched: Boolean = false
     private var lastScrubbedIndex: Int = -1
     private var lastScrubbedNotch: Int = -1
-    private var lastBoundaryHapticAt: Long = 0L
     private var lastStepHapticAt: Long = 0L
     private var holdStepCounter: Int = 0
 
@@ -199,20 +198,19 @@ class VolumeController(
             val now = android.os.SystemClock.elapsedRealtime()
             val hitEnd = (next == minVol || next == maxVol)
             if (!isHoldRepeat) {
-                // Single tap (including 99->100 / 1->0 "咕咚" tap): always play crisp feedback
                 lastStepHapticAt = now
-                playTickHaptic(isBoundary = hitEnd, isBoundaryRepeat = false)
+                playTickHaptic(isBoundary = hitEnd)
             } else {
-                // Continuous sweep: match real iOS 8-tick cadence (~88–90ms, every 2 steps)
+                // Continuous sweep: match real iOS 8-tick cadence (~88–90ms, every 2 steps).
+                // On arrival at 0% / 100%, stay subtle and go completely silent while held past end.
                 holdStepCounter++
                 if (hitEnd || (holdStepCounter % 2 == 0 && now - lastStepHapticAt >= HAPTIC_HOLD_MIN_INTERVAL_MS)) {
                     lastStepHapticAt = now
-                    playTickHaptic(isBoundary = hitEnd, isBoundaryRepeat = false)
+                    playTickHaptic(isBoundary = false)
                 }
             }
-        } else if (hitBoundary) {
-            playBoundaryTickIfAllowed(isHoldRepeat = isHoldRepeat)
         }
+        // When already at 0% or 100% (next == current): complete silence, matching real iOS.
 
         val normalized = (next - minVol).toFloat() / range.toFloat()
         listener.onVolumeStep(
@@ -264,18 +262,8 @@ class VolumeController(
         }
     }
 
-    private fun playBoundaryTickIfAllowed(isHoldRepeat: Boolean) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val cooldown = if (isHoldRepeat) 170L else 110L
-        if (now - lastBoundaryHapticAt >= cooldown) {
-            lastBoundaryHapticAt = now
-            playTickHaptic(isBoundary = true, isBoundaryRepeat = isHoldRepeat)
-        }
-    }
-
     private fun playTickHaptic(
         isBoundary: Boolean,
-        isBoundaryRepeat: Boolean = false,
         useTouchUsage: Boolean = false
     ) {
         val vib = vibrator
@@ -283,18 +271,14 @@ class VolumeController(
 
         if (vib != null && vib.hasVibrator()) {
             // Tier 1: Hardware primitives (used on Pixel / devices exposing primitive compositions)
-            val primitiveId = if (isBoundary && !isBoundaryRepeat) {
+            val primitiveId = if (isBoundary) {
                 VibrationEffect.Composition.PRIMITIVE_CLICK
             } else {
                 VibrationEffect.Composition.PRIMITIVE_TICK
             }
-            val hasPrimitive = if (isBoundary && !isBoundaryRepeat) supportsPrimitiveClick else supportsPrimitiveTick
+            val hasPrimitive = if (isBoundary) supportsPrimitiveClick else supportsPrimitiveTick
             if (hasPrimitive) {
-                val scale = when {
-                    isBoundaryRepeat -> 0.42f
-                    isBoundary -> 0.90f
-                    else -> 0.62f
-                }
+                val scale = if (isBoundary) 0.85f else 0.58f
                 val ok = runCatching {
                     val effect = VibrationEffect.startComposition()
                         .addPrimitive(primitiveId, scale)
@@ -305,28 +289,18 @@ class VolumeController(
             }
 
             // Tier 2: Amplitude-controlled resonant micro-impulse (~175 Hz X-axis linear motor:
-            // 1 cycle = 5.71ms). Bypasses HyperOS's heavy 57–61ms Prebaked=TICK fallback!
+            // 1 cycle = 5.71ms). Bypasses HyperOS's heavy 57–61ms Prebaked=TICK fallback.
             if (vib.hasAmplitudeControl()) {
                 val ok = runCatching {
                     val effect = when {
-                        isBoundaryRepeat -> {
-                            // Subtle taut micro-tick while pushing against mute/max polymer stop
-                            VibrationEffect.createOneShot(5L, 86)
-                        }
                         isBoundary -> {
-                            // ~2 damped cycles for crisp wall impact stop without machine-gun rattle
-                            VibrationEffect.createWaveform(
-                                longArrayOf(6L, 6L),
-                                intArrayOf(188, 56),
-                                -1
-                            )
+                            VibrationEffect.createOneShot(7L, 148)
                         }
                         useTouchUsage -> {
-                            VibrationEffect.createOneShot(7L, 140)
+                            VibrationEffect.createOneShot(7L, 132)
                         }
                         else -> {
-                            // ~1.05 resonant cycle crisp Taptic-like tick (6ms pulse, 84ms silence)
-                            VibrationEffect.createOneShot(6L, 118)
+                            VibrationEffect.createOneShot(6L, 110)
                         }
                     }
                     vib.vibrate(effect, attrs)
@@ -336,7 +310,7 @@ class VolumeController(
 
             // Tier 3: Predefined system effect fallback (for non-amplitude motors)
             val predefinedOk = runCatching {
-                val effect = if (isBoundary && !isBoundaryRepeat) {
+                val effect = if (isBoundary) {
                     VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                 } else {
                     VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)

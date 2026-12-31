@@ -30,9 +30,7 @@ class VolumeHudOverlayView(
     dragCenterX: Float,
     screenHeightPx: Float,
     maskMaxDepthPx: Float,
-    maskOffsetUpYPx: Float,
-    maskOffsetDownYPx: Float,
-    private val onMaskTargetChanged: (depthPx: Float, intensity: Float, offsetY: Float) -> Unit,
+    private val onMaskTargetsChanged: (depthUpPx: Float, depthDownPx: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit,
     private val onDragStart: () -> Unit,
     private val onDragRatio: (rawRatio: Float) -> Unit,
@@ -77,10 +75,8 @@ class VolumeHudOverlayView(
         dragCenterX = dragCenterX,
         screenHeightPx = screenHeightPx,
         maskMaxDepthPx = maskMaxDepthPx,
-        maskOffsetUpYPx = maskOffsetUpYPx,
-        maskOffsetDownYPx = maskOffsetDownYPx,
         onWakeLoop = { ensureLoopRunning() },
-        onMaskTargetChanged = onMaskTargetChanged,
+        onMaskTargetsChanged = onMaskTargetsChanged,
         onTouchabilityChanged = onTouchabilityChanged
     )
 

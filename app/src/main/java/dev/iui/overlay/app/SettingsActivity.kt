@@ -119,7 +119,7 @@ class SettingsActivity : Activity() {
             runHapticDiagnostic(isBoundary = false)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试边界停顿（6+6ms 阻尼 thud）", accent) {
+        actionsCard.addView(buildActionLink("测试单点到达（7ms 轻微 tap）", accent) {
             runHapticDiagnostic(isBoundary = true)
         })
         container.addView(actionsCard)
@@ -167,9 +167,9 @@ class SettingsActivity : Activity() {
             .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
             .build()
         val effect = if (isBoundary) {
-            VibrationEffect.createWaveform(longArrayOf(6L, 6L), intArrayOf(188, 56), -1)
+            VibrationEffect.createOneShot(7L, 148)
         } else {
-            VibrationEffect.createOneShot(6L, 118)
+            VibrationEffect.createOneShot(6L, 110)
         }
         runCatching { vib.vibrate(effect, attrs) }
     }
