@@ -317,11 +317,11 @@ class VolumeController(
 
         if (vib != null && vib.hasVibrator()) {
             // Tier 0: Xiaomi/HyperOS RichTap DynamicEffect transient peak (active-braked FIFO ROM).
-            // Tuned warmer/rounder (Frequency 40–48 instead of sharp 68–78) per on-device A/B feel.
+            // Winning warmth/roundness locked at Frequency 40–48; intensity dialed down ~35%.
             val richTapOk = when {
-                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 90, frequency = 40)
-                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 74, frequency = 48)
-                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 62, frequency = 46)
+                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 60, frequency = 40)
+                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 50, frequency = 48)
+                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 40, frequency = 46)
             }
             if (richTapOk) return
 
