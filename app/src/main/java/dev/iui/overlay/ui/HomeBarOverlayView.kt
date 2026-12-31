@@ -149,16 +149,14 @@ class HomeBarOverlayView(
         moving = stretchScaleX.step(dt) || moving
         moving = dragGlow.step(dt) || moving
 
-        if (!isDragging && zoneExpanded && liftY.value <= dp(11f) && liftY.target <= dp(0.5f)) {
-            setZoneExpanded(false)
-        }
-
         invalidate()
 
         if (moving) {
             choreographer.postFrameCallback(this)
         } else {
             loopRunning = false
+            // Shrink back to the low 28dp safe zone only after the settle animation finishes,
+            // avoiding mid-flight WindowManager relayout jitter.
             if (!isDragging) {
                 setZoneExpanded(false)
             }

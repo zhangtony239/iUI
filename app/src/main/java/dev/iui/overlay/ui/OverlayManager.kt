@@ -79,9 +79,9 @@ class OverlayManager(
         val restBottom = if (isLandscape) dp(8.5f).toFloat() else dp(9f).toFloat()
 
         val homeWinW = (pillW + dp(40f)).toInt().coerceAtMost(screenW)
-        // Portrait uses dynamic safe zone: low 28dp while idle, expanding to full 56dp while dragging
-        // so bottom App controls stay clickable while preserving the full 26dp lift feel and cancel room.
-        val homeCollapsedH = if (isLandscape) dp(56f) else dp(28f)
+        // Dynamic safe zone for both portrait & landscape: low 28dp while idle, expanding to full 56dp
+        // while dragging so bottom App controls stay clickable with full 26dp lift feel and cancel room.
+        val homeCollapsedH = dp(28f)
         val homeExpandedH = dp(56f)
         homeBarCollapsedWinH = homeCollapsedH
         homeBarExpandedWinH = homeExpandedH
@@ -460,7 +460,7 @@ class OverlayManager(
     }
 
     private fun updateHomeBarZoneHeight(expanded: Boolean) {
-        if (!attached || isLandscapeAttached || homeBarExpanded == expanded) return
+        if (!attached || homeBarExpanded == expanded) return
         val v = homeBarView ?: return
         val lp = homeBarParams ?: return
         homeBarExpanded = expanded
