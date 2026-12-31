@@ -64,14 +64,16 @@ object LiquidGlassShaders {
             float fillPx = coordFromStart - fillHeight * fullLen;
             float fillEdge = 1.0 - smoothstep(-0.65, 0.65, fillPx);
 
-            // Clean neutral smoked glass track layered over system BackgroundBlurDrawable.
-            // Light mode keeps the measured smoked tint; dark mode removes extra track darkening
-            // when native system blur is active so the blurred backdrop reads directly.
+            // Clean neutral glass track layered over system BackgroundBlurDrawable.
+            // Light mode keeps the measured smoked tint; dark mode lifts pure black to ~RGB(47,47,47)
+            // using pure white at 18.4% alpha when native blur is active (retains dark fallback when off).
             float blurOn = clamp(uBlurActive, 0.0, 1.0);
             float darkOn = clamp(uDarkMode, 0.0, 1.0);
-            float3 trackRgb = mix(float3(0.14, 0.14, 0.155), float3(0.10, 0.10, 0.115), blurOn);
+            float3 lightTrackRgb = mix(float3(0.14, 0.14, 0.155), float3(0.10, 0.10, 0.115), blurOn);
+            float3 darkTrackRgb = mix(float3(0.14, 0.14, 0.155), float3(1.0, 1.0, 1.0), blurOn);
+            float3 trackRgb = mix(lightTrackRgb, darkTrackRgb, darkOn);
             float lightTrackAlpha = mix(0.49, 0.44, blurOn);
-            float darkTrackAlpha = mix(0.49, 0.0, blurOn);
+            float darkTrackAlpha = mix(0.49, 0.184, blurOn);
             float trackAlpha = mix(lightTrackAlpha, darkTrackAlpha, darkOn);
 
             // Crisp milky-white translucent liquid fill (subtle blurred hue bleed-through when active)
