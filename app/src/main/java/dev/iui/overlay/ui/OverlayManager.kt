@@ -92,8 +92,8 @@ class OverlayManager(
 
         val baseH = (screenH * 0.155f).coerceIn(dp(126f).toFloat(), dp(164f).toFloat())
 
-        val maskMaxDepth = (screenW * 0.013f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
-        val maskHalfHeight = screenH * 0.055f
+        val maskMaxDepth = (screenW * 0.0134f).coerceIn(dp(4.2f).toFloat(), dp(6.8f).toFloat())
+        val maskHalfHeight = screenH * 0.0633f
         val maskOffsetUpY = -screenH * 0.051f
         val maskOffsetDownY = screenH * 0.051f
 
