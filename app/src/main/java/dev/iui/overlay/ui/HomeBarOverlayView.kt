@@ -52,6 +52,7 @@ class HomeBarOverlayView(
     private val dragGlow = SpringValue(0f, stiffness = 340f, dampingRatio = 0.88f)
 
     private var downY = 0f
+    private var maxPullPx = 0f
     private var isDragging = false
     private var velocityTracker: VelocityTracker? = null
 
@@ -192,6 +193,7 @@ class HomeBarOverlayView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downY = event.rawY
+                maxPullPx = 0f
                 isDragging = true
                 releaseVelocityTracker()
                 velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
@@ -205,6 +207,7 @@ class HomeBarOverlayView(
                 if (!isDragging) return false
                 velocityTracker?.addMovement(event)
                 val pullPx = (downY - event.rawY).coerceAtLeast(0f)
+                if (pullPx > maxPullPx) maxPullPx = pullPx
                 val maxLift = dp(26f)
                 val easedLift = maxLift * tanh((pullPx / dp(42f)).toDouble()).toFloat()
                 liftY.target = easedLift
@@ -220,11 +223,11 @@ class HomeBarOverlayView(
                 velocityTracker?.computeCurrentVelocity(1000)
                 val upwardVelocity = -(velocityTracker?.yVelocity ?: 0f)
                 val pullPx = (downY - event.rawY).coerceAtLeast(0f)
+                val pulledBackPx = (maxPullPx - pullPx).coerceAtLeast(0f)
 
-                val isPullingBack = upwardVelocity < -dp(120f)
-                val shouldGoHome = !isPullingBack && (
-                    pullPx >= dp(18f) || (pullPx >= dp(8f) && upwardVelocity >= dp(580f))
-                )
+                val isDeliberateFlick = pullPx >= dp(8f) && upwardVelocity >= dp(580f)
+                val isPullingBack = upwardVelocity < -dp(40f) || pulledBackPx >= dp(10f)
+                val shouldGoHome = isDeliberateFlick || (!isPullingBack && pullPx >= dp(18f))
                 if (shouldGoHome) {
                     liftY.impulse(dp(120f))
                     onTriggerHome()
@@ -245,6 +248,7 @@ class HomeBarOverlayView(
 
     private fun endDrag() {
         isDragging = false
+        maxPullPx = 0f
         releaseVelocityTracker()
         liftY.target = 0f
         stretchScaleX.target = 1f
