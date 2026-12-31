@@ -230,6 +230,7 @@ class VolumeHudOverlayView(
         shader.setFloatUniform("uBlurActive", if (blurActive) 1f else 0f)
         shader.setFloatUniform("uHorizontal", 0f)
         shader.setFloatUniform("uDarkMode", if (darkBackground) 1f else 0f)
+        shader.setFloatUniform("uDragShadow", 0f)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 

@@ -30,6 +30,7 @@ object LiquidGlassShaders {
         uniform float uBlurActive;
         uniform float uHorizontal;
         uniform float uDarkMode;
+        uniform float uDragShadow;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
@@ -128,12 +129,20 @@ object LiquidGlassShaders {
             // Measured iOS 2D-Gaussian ambient shadow (fitted from pure-white REF, RMSE = 0.25%):
             // - Narrow: sigma = 13.4px @ 1080p (~4.9dp), side peak = 9.3%, top = 4.5%, bottom = 5.2%
             // - Wide:   sigma = 30.0px @ 1080p (~10.9dp), peak = 7.2%
-            float shadowSigma = mix(13.4, 30.0, wideT) * sc;
+            // - Landscape drag (fitted from screenshot, RMSE = 0.0032):
+            //   large soft halo sigma = 62.3px @ 1080p (~22.6dp), below = 8.2%, above ~6.8%, ends ~3.6%
+            float dragT = clamp(uDragShadow, 0.0, 1.0);
+            float baseSigma = mix(13.4, 30.0, wideT);
+            float shadowSigma = mix(baseSigma, 62.3, dragT) * sc;
             float endBase = mix(0.48, 0.56, clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0));
             float endAtten = mix(endBase, 1.0, wideT);
             float longSideFacing = mix(sideFacing, abs(nrm.y), horiz);
             float sideFactor = mix(endAtten, 1.0, longSideFacing * longSideFacing);
-            float shadowAmp = mix(0.093, 0.072, wideT) * sideFactor;
+            float baseShadowAmp = mix(0.093, 0.072, wideT) * sideFactor;
+            float dragEndAtten = mix(0.44, 1.0, longSideFacing * longSideFacing);
+            float dragVertBias = mix(1.0, mix(0.82, 1.0, clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0)), horiz);
+            float dragShadowAmp = 0.084 * dragEndAtten * dragVertBias;
+            float shadowAmp = mix(baseShadowAmp, dragShadowAmp, dragT);
             float sNorm = max(d, 0.0) / max(shadowSigma, 1.0);
             float ambientShadow = exp(-(sNorm * sNorm)) * step(0.0, d) * shadowAmp;
 

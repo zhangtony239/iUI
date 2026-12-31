@@ -81,7 +81,7 @@ class LandscapeVolumeHudOverlayView(
     private val arcRect = RectF()
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textAlign = Paint.Align.CENTER
+        textAlign = Paint.Align.RIGHT
         typeface = Typeface.create(Typeface.DEFAULT, 500, false)
         setShadowLayer(dp(4f), 0f, dp(1f), Color.argb(95, 0, 0, 0))
     }
@@ -233,7 +233,7 @@ class LandscapeVolumeHudOverlayView(
             blurBridge.clear()
             drawSoftwareFallback(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
             drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
-            drawVolumeLabel(canvas, centerX, centerY + h * 0.5f, clampedAlpha)
+            drawVolumeLabel(canvas, centerX - w * 0.5f, centerY, clampedAlpha)
             return
         }
 
@@ -264,11 +264,12 @@ class LandscapeVolumeHudOverlayView(
         shader.setFloatUniform("uBlurActive", if (blurActive) 1f else 0f)
         shader.setFloatUniform("uHorizontal", 1f)
         shader.setFloatUniform("uDarkMode", if (darkBackground) 1f else 0f)
+        shader.setFloatUniform("uDragShadow", stateMachine.labelAlpha().coerceIn(0f, 1f))
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 
         drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, clampedAlpha)
-        drawVolumeLabel(canvas, centerX, centerY + h * 0.5f, clampedAlpha)
+        drawVolumeLabel(canvas, centerX - w * 0.5f, centerY, clampedAlpha)
     }
 
     private fun drawSoftwareFallback(
@@ -303,15 +304,17 @@ class LandscapeVolumeHudOverlayView(
 
     private fun drawVolumeLabel(
         canvas: Canvas,
-        centerX: Float,
-        capsuleBottomY: Float,
+        capsuleLeftX: Float,
+        centerY: Float,
         hudAlpha: Float
     ) {
         val labelAlpha = (stateMachine.labelAlpha() * hudAlpha).coerceIn(0f, 1f)
         if (labelAlpha <= 0.01f) return
 
         val dragH = stateMachine.dragThicknessPx()
-        labelPaint.textSize = (dragH * 0.36f).coerceIn(dp(11.5f), dp(14.5f))
+        // Calibrated from landscape drag screenshot: label height ~0.34*thick, gap ~0.44*thick,
+        // right-aligned to the left of the capsule and vertically centered on the pill midline.
+        labelPaint.textSize = (dragH * 0.34f).coerceIn(dp(11.5f), dp(15f))
         labelPaint.alpha = (labelAlpha * 255f).roundToInt().coerceIn(0, 255)
         labelPaint.setShadowLayer(
             dp(4f),
@@ -320,9 +323,10 @@ class LandscapeVolumeHudOverlayView(
             Color.argb((labelAlpha * 95f).roundToInt().coerceIn(0, 255), 0, 0, 0)
         )
 
-        val gapPx = dp(8f)
-        val baselineY = capsuleBottomY + gapPx - labelPaint.fontMetrics.ascent
-        canvas.drawText("音量", centerX, baselineY, labelPaint)
+        val gapPx = (dragH * 0.44f).coerceIn(dp(12f), dp(20f))
+        val fm = labelPaint.fontMetrics
+        val baselineY = centerY - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText("音量", capsuleLeftX - gapPx, baselineY, labelPaint)
     }
 
     private fun drawSpeakerGlyph(

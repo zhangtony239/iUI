@@ -152,7 +152,7 @@ class OverlayManager(
             val dragThick = (wideThick * 1.16f).coerceIn(dp(32f).toFloat(), dp(46f).toFloat())
             val dragTop = wideTop + dp(4f).toFloat()
 
-            val volWinW = (maxOf(dragLen, narrowLen * 1.12f) + dp(96f).toFloat()).toInt().coerceAtMost(screenW)
+            val volWinW = (maxOf(dragLen + dp(176f).toFloat(), narrowLen * 1.12f + dp(96f).toFloat())).toInt().coerceAtMost(screenW)
             val volWinH = (dragTop + dragThick + dp(72f).toFloat()).toInt().coerceAtMost(screenH)
 
             val volLp = createBaseParams(
