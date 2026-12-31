@@ -27,10 +27,12 @@ class VolumeController(
     }
 
     companion object {
-        // Calibrated directly from live dev.idroid.panel dumpsys vibrator_manager logs
-        // on the same device (29 repeat intervals: mean 89.66ms, first step 97.7ms).
+        // Measured across 7 full 0->100 / 100->0 sweeps in dev.idroid.panel:
+        // Total sweep duration = 619–637ms (mean ~629ms) for 16 steps => ~42ms/step.
+        // Haptic ticks fire every 2 steps (~89.7ms apart => 8 ticks per full sweep).
         private const val INITIAL_HOLD_DELAY_MS = 135L
-        private const val REPEAT_INTERVAL_MS = 90L
+        private const val REPEAT_INTERVAL_MS = 42L
+        private const val HAPTIC_HOLD_MIN_INTERVAL_MS = 84L
         private const val IOS_VOLUME_STEPS = 16
     }
 
@@ -67,6 +69,8 @@ class VolumeController(
     private var lastScrubbedIndex: Int = -1
     private var lastScrubbedNotch: Int = -1
     private var lastBoundaryHapticAt: Long = 0L
+    private var lastStepHapticAt: Long = 0L
+    private var holdStepCounter: Int = 0
 
     private val repeatRunnable = object : Runnable {
         override fun run() {
@@ -109,6 +113,7 @@ class VolumeController(
                 cancelPendingHold()
                 activeKeyCode = keyCode
                 holdStartedDispatched = false
+                holdStepCounter = 0
 
                 performStep(isUp = isUp, isHoldRepeat = false)
                 handler.postDelayed(repeatRunnable, INITIAL_HOLD_DELAY_MS)
@@ -174,6 +179,7 @@ class VolumeController(
         handler.removeCallbacks(repeatRunnable)
         activeKeyCode = KeyEvent.KEYCODE_UNKNOWN
         holdStartedDispatched = false
+        holdStepCounter = 0
     }
 
     private fun performStep(isUp: Boolean, isHoldRepeat: Boolean) {
@@ -190,10 +196,20 @@ class VolumeController(
             runCatching {
                 audioManager.setStreamVolume(stream, next, 0)
             }
-            playTickHaptic(
-                isBoundary = next == minVol || next == maxVol,
-                isBoundaryRepeat = false
-            )
+            val now = android.os.SystemClock.elapsedRealtime()
+            val hitEnd = (next == minVol || next == maxVol)
+            if (!isHoldRepeat) {
+                // Single tap (including 99->100 / 1->0 "咕咚" tap): always play crisp feedback
+                lastStepHapticAt = now
+                playTickHaptic(isBoundary = hitEnd, isBoundaryRepeat = false)
+            } else {
+                // Continuous sweep: match real iOS 8-tick cadence (~88–90ms, every 2 steps)
+                holdStepCounter++
+                if (hitEnd || (holdStepCounter % 2 == 0 && now - lastStepHapticAt >= HAPTIC_HOLD_MIN_INTERVAL_MS)) {
+                    lastStepHapticAt = now
+                    playTickHaptic(isBoundary = hitEnd, isBoundaryRepeat = false)
+                }
+            }
         } else if (hitBoundary) {
             playBoundaryTickIfAllowed(isHoldRepeat = isHoldRepeat)
         }

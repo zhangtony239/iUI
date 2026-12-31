@@ -82,24 +82,24 @@ class OverlayManager(
         val wideLeft = (screenW * 0.0256f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
         val wideCenterX = wideLeft + wideW * 0.5f
 
-        val narrowW = (screenW * 0.026f).coerceIn(dp(8f).toFloat(), dp(12f).toFloat())
+        val narrowW = (screenW * 0.029f).coerceIn(dp(9f).toFloat(), dp(13f).toFloat())
+        val narrowHoldW = (screenW * 0.039f).coerceIn(dp(12f).toFloat(), dp(17f).toFloat())
         val narrowCenterX = (screenW * 0.0367f).coerceIn(dp(11f).toFloat(), dp(18f).toFloat())
         val overshootW = (screenW * 0.0115f).coerceIn(dp(3.5f).toFloat(), dp(6f).toFloat())
 
         val dragW = (screenW * 0.130f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
         val dragCenterX = wideLeft + dragW * 0.5f
 
-        val baseH = (screenH * 0.175f).coerceIn(dp(136f).toFloat(), dp(180f).toFloat())
-        val overshootOffsetY = (screenH * 0.0125f).coerceIn(dp(9f).toFloat(), dp(14f).toFloat())
+        val baseH = (screenH * 0.155f).coerceIn(dp(126f).toFloat(), dp(164f).toFloat())
 
-        val maskMaxDepth = (screenW * 0.0125f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
-        val maskHalfHeight = screenH * 0.0565f
-        val maskOffsetUpY = -screenH * 0.052f
-        val maskOffsetDownY = screenH * 0.052f
+        val maskMaxDepth = (screenW * 0.013f).coerceIn(dp(4f).toFloat(), dp(6.5f).toFloat())
+        val maskHalfHeight = screenH * 0.055f
+        val maskOffsetUpY = -screenH * 0.051f
+        val maskOffsetDownY = screenH * 0.051f
 
         val volumeWinW = (wideLeft + dragW + dp(26f)).toInt().coerceAtMost(screenW)
-        val volumeWinH = (screenH * 0.245f).toInt().coerceAtLeast((baseH + dp(72f)).toInt())
-        val volumeCenterY = (screenH * 0.352f).toInt()
+        val volumeWinH = (screenH * 0.255f).toInt().coerceAtLeast((baseH + dp(96f)).toInt())
+        val volumeCenterY = (screenH * 0.351f).toInt()
         val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(48f))
 
         // 2. Recessed left-edge black mask (non-touchable, short flat plateau tracking Up/Down)
@@ -128,13 +128,14 @@ class OverlayManager(
             context = service,
             wideWidthPx = wideW,
             narrowWidthPx = narrowW,
+            narrowHoldWidthPx = narrowHoldW,
             overshootWidthPx = overshootW,
             dragWidthPx = dragW,
             baseHeightPx = baseH,
             wideCenterX = wideCenterX,
             narrowCenterX = narrowCenterX,
             dragCenterX = dragCenterX,
-            overshootOffsetYPx = overshootOffsetY,
+            screenHeightPx = screenH.toFloat(),
             maskMaxDepthPx = maskMaxDepth,
             maskOffsetUpYPx = maskOffsetUpY,
             maskOffsetDownYPx = maskOffsetDownY,

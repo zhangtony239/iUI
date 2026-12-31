@@ -26,9 +26,9 @@ class RecessedMaskOverlayView(
     private var loopRunning = false
     private var lastFrameNanos = 0L
 
-    private val depthPx = SpringValue(0f, stiffness = 210f, dampingRatio = 0.90f, epsilon = 0.05f)
-    private val intensity = SpringValue(0f, stiffness = 240f, dampingRatio = 0.92f, epsilon = 0.004f)
-    private val centerOffsetY = SpringValue(0f, stiffness = 290f, dampingRatio = 0.88f, epsilon = 0.1f)
+    private val depthPx = SpringValue(0f, stiffness = 360f, dampingRatio = 0.90f, epsilon = 0.05f)
+    private val intensity = SpringValue(0f, stiffness = 390f, dampingRatio = 0.92f, epsilon = 0.004f)
+    private val centerOffsetY = SpringValue(0f, stiffness = 320f, dampingRatio = 0.88f, epsilon = 0.1f)
 
     init {
         isClickable = false

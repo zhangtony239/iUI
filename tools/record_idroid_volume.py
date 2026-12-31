@@ -5,6 +5,7 @@ for pixel- and millisecond-accurate calibration of iUI.
 Usage:
     uv run python tools/record_idroid_volume.py 0to100
     uv run python tools/record_idroid_volume.py 100to0
+    uv run python tools/record_idroid_volume.py 99to100
 
 Optional flags:
     --duration 6      Recording length in seconds (default: 6)
@@ -105,11 +106,13 @@ def extract_idroid_timestamps_ms(lines: list[str]) -> list[int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Capture iDroid volume + haptic telemetry")
-    parser.add_argument("label", choices=["0to100", "100to0"], nargs="?", default="0to100")
-    parser.add_argument("--duration", type=float, default=6.0, help="Seconds to record")
+    parser.add_argument("label", choices=["0to100", "100to0", "99to100"], nargs="?", default="0to100")
+    parser.add_argument("--duration", type=float, default=None, help="Seconds to record (default: 6s, or 3s for 99to100)")
     parser.add_argument("--no-video", action="store_true", help="Skip MP4 screen recording")
     parser.add_argument("--out", type=Path, default=Path("recordings"))
     args = parser.parse_args()
+    if args.duration is None:
+        args.duration = 3.0 if args.label == "99to100" else 6.0
 
     ensure_device()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -122,7 +125,12 @@ def main() -> None:
     # Clear logcat for clean capture
     run_adb("logcat", "-c")
 
-    hint = "按住音量+ 从 0 一路拉满到 100 再保持 ~0.5 秒" if args.label == "0to100" else "按住音量- 从 100 一路拉到 0（静音）再保持 ~0.5 秒"
+    hints = {
+        "0to100": "按住音量+ 从 0 一路拉满到 100 再保持 ~0.5 秒",
+        "100to0": "按住音量- 从 100 一路拉到 0（静音）再保持 ~0.5 秒",
+        "99to100": "在次满格位置轻按一下音量+ 到满格 100（捕获那一下“咕咚”反馈）",
+    }
+    hint = hints[args.label]
     input(f"\n请确认 iDroid 在前台并处于起始音量。\n回车后将录制 {args.duration:.1f}s —— 请在开始后立即：{hint}\n按回车开始...")
 
     remote_mp4 = f"/sdcard/iui_cap_{args.label}_{stamp}.mp4"
