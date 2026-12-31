@@ -32,7 +32,7 @@ class VolumeHudOverlayView(
     maskMaxDepthPx: Float,
     private val onMaskTargetsChanged: (depthUpPx: Float, depthDownPx: Float) -> Unit,
     private val onTouchabilityChanged: (touchable: Boolean) -> Unit,
-    private val onDragStart: () -> Unit,
+    private val onDragStart: () -> Float,
     private val onDragRatio: (rawRatio: Float) -> Unit,
     private val onDragEnd: () -> Unit
 ) : View(context), Choreographer.FrameCallback {
@@ -61,6 +61,8 @@ class VolumeHudOverlayView(
     private var lastFrameNanos = 0L
 
     private var isDragging = false
+    private var dragStartY = 0f
+    private var dragStartRatio = 0f
 
     val stateMachine = VolumeHudStateMachine(
         density = density,
@@ -267,15 +269,15 @@ class VolumeHudOverlayView(
                     return false
                 }
                 isDragging = true
-                onDragStart()
-                stateMachine.onDragStart()
-                dispatchDragY(event.y, trackTop, baseH)
+                dragStartY = event.y
+                dragStartRatio = onDragStart().coerceIn(0f, 1f)
+                stateMachine.onDragStart(dragStartRatio)
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (!isDragging) return false
-                dispatchDragY(event.y, trackTop, baseH)
+                dispatchRelativeDragY(event.y, baseH)
                 return true
             }
 
@@ -290,8 +292,19 @@ class VolumeHudOverlayView(
         return isDragging
     }
 
-    private fun dispatchDragY(y: Float, trackTop: Float, trackHeight: Float) {
-        val rawRatio = 1f - ((y - trackTop) / trackHeight.coerceAtLeast(1f))
+    private fun dispatchRelativeDragY(y: Float, trackHeight: Float) {
+        val safeTrackH = trackHeight.coerceAtLeast(1f)
+        var rawRatio = dragStartRatio + (dragStartY - y) / safeTrackH
+        val maxOverscroll = 0.35f
+        if (rawRatio > 1f + maxOverscroll) {
+            val excess = rawRatio - (1f + maxOverscroll)
+            dragStartY -= excess * safeTrackH
+            rawRatio = 1f + maxOverscroll
+        } else if (rawRatio < -maxOverscroll) {
+            val excess = rawRatio - (-maxOverscroll)
+            dragStartY -= excess * safeTrackH
+            rawRatio = -maxOverscroll
+        }
         val clamped = rawRatio.coerceIn(0f, 1f)
         stateMachine.onDragScrub(clamped, rawRatio)
         onDragRatio(rawRatio)

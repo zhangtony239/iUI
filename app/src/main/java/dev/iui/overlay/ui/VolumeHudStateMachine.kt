@@ -185,11 +185,14 @@ class VolumeHudStateMachine(
         }
     }
 
-    fun onDragStart() {
+    fun onDragStart(initialVolume: Float? = null) {
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
         strainTarget = 0f
         wideSwellTarget = 0f
+        if (initialVolume != null) {
+            fill.target = initialVolume.coerceIn(0f, 1f)
+        }
         onTouchabilityChanged(true)
         alpha.target = 1f
         baseTargetCX = dragCenterX

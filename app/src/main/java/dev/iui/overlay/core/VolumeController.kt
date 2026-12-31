@@ -73,7 +73,8 @@ class VolumeController(
     private var isUpKeyPressed: Boolean = false
     private var isDownKeyPressed: Boolean = false
     private var lastScrubbedIndex: Int = -1
-    private var lastScrubbedNotch: Int = -1
+    private var maxBoundaryArmed: Boolean = false
+    private var minBoundaryArmed: Boolean = false
     private var lastStepHapticAt: Long = 0L
     private var holdStepCounter: Int = 0
     private var nextRepeatDeadlineMs: Long = 0L
@@ -167,6 +168,18 @@ class VolumeController(
         return true
     }
 
+    fun startDrag(): Float {
+        val stream = resolveActiveStream()
+        val minVol = audioManager.getStreamMinVolume(stream)
+        val maxVol = audioManager.getStreamMaxVolume(stream).coerceAtLeast(minVol + 1)
+        val current = audioManager.getStreamVolume(stream).coerceIn(minVol, maxVol)
+        lastScrubbedIndex = current
+        // Only vibrate on reaching max/min during drag, never spuriously on initial touch
+        maxBoundaryArmed = current < maxVol
+        minBoundaryArmed = current > minVol
+        return (current - minVol).toFloat() / (maxVol - minVol).toFloat()
+    }
+
     fun setNormalizedVolumeFromDrag(rawRatio: Float) {
         val clamped = rawRatio.coerceIn(0f, 1f)
         val stream = resolveActiveStream()
@@ -179,11 +192,25 @@ class VolumeController(
             runCatching {
                 audioManager.setStreamVolume(stream, targetIndex, 0)
             }
-            val notch = (clamped * IOS_VOLUME_STEPS).roundToInt()
-            if (notch != lastScrubbedNotch || targetIndex == minVol || targetIndex == maxVol) {
-                lastScrubbedNotch = notch
-                playTickHaptic(isBoundary = targetIndex == minVol || targetIndex == maxVol)
+            // iOS touch-scrubbing haptics: only top/bottom boundaries vibrate; silent in the middle.
+            when {
+                targetIndex == maxVol && maxBoundaryArmed -> {
+                    maxBoundaryArmed = false
+                    playTickHaptic(isBoundary = true)
+                }
+                targetIndex == minVol && minBoundaryArmed -> {
+                    minBoundaryArmed = false
+                    playTickHaptic(isBoundary = true)
+                }
             }
+        }
+
+        // Small hysteresis re-arms boundary haptics cleanly across coarse (15) & fine (150) ROM scales
+        if (targetIndex < maxVol && clamped < 0.97f) {
+            maxBoundaryArmed = true
+        }
+        if (targetIndex > minVol && clamped > 0.03f) {
+            minBoundaryArmed = true
         }
 
         val hitBoundary = rawRatio <= 0f || rawRatio >= 1f
@@ -192,7 +219,8 @@ class VolumeController(
 
     fun resetDragTracking() {
         lastScrubbedIndex = -1
-        lastScrubbedNotch = -1
+        maxBoundaryArmed = false
+        minBoundaryArmed = false
     }
 
     fun cancelAndRelease() {

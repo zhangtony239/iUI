@@ -96,7 +96,7 @@ class IUIAccessibilityService : AccessibilityService() {
                 volumeController.setNormalizedVolumeFromDrag(ratio)
             },
             onVolumeDragStart = {
-                volumeController.resetDragTracking()
+                volumeController.startDrag()
             },
             onVolumeDragEnd = {
                 volumeController.resetDragTracking()

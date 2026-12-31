@@ -9,16 +9,17 @@ import android.view.View
 import android.view.WindowManager
 
 /**
- * Owns the three ultra-lightweight `TYPE_ACCESSIBILITY_OVERLAY` windows:
- * 1. Bottom interactive Home Indicator bar (iPhone 14 proportions).
+ * Owns the four ultra-lightweight `TYPE_ACCESSIBILITY_OVERLAY` windows:
+ * 1. Full-screen non-touchable dim scrim (fades in while touch-dragging volume).
  * 2. Left-edge non-touchable recessed black mask (emerges on hold).
  * 3. Left-edge Liquid Glass volume capsule (dynamic touchability).
+ * 4. Bottom interactive Home Indicator bar (iPhone 14 proportions).
  */
 class OverlayManager(
     private val service: AccessibilityService,
     private val onTriggerHome: () -> Unit,
     private val onVolumeDragRatio: (rawRatio: Float) -> Unit,
-    private val onVolumeDragStart: () -> Unit,
+    private val onVolumeDragStart: () -> Float,
     private val onVolumeDragEnd: () -> Unit
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -31,6 +32,9 @@ class OverlayManager(
 
     private var homeBarView: HomeBarOverlayView? = null
     private var homeBarParams: WindowManager.LayoutParams? = null
+
+    private var scrimView: DimScrimOverlayView? = null
+    private var scrimParams: WindowManager.LayoutParams? = null
 
     private var maskView: RecessedMaskOverlayView? = null
     private var maskParams: WindowManager.LayoutParams? = null
@@ -105,6 +109,18 @@ class OverlayManager(
         val volumeCenterY = (screenH * 0.351f).toInt()
         val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(48f))
 
+        // 0. Full-screen background dim scrim (sits beneath HUD while touch-dragging)
+        val scrimLp = createBaseParams(
+            width = screenW,
+            height = screenH,
+            gravity = Gravity.TOP or Gravity.START,
+            extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        ).apply {
+            x = 0
+            y = 0
+        }
+        val scrim = DimScrimOverlayView(context = service)
+
         // 2. Recessed left-edge black mask (non-touchable, short flat plateau tracking Up/Down)
         val maskLp = createBaseParams(
             width = dp(18f),
@@ -152,15 +168,24 @@ class OverlayManager(
             onTouchabilityChanged = { touchable ->
                 updateVolumeTouchability(touchable)
             },
-            onDragStart = onVolumeDragStart,
+            onDragStart = {
+                scrimView?.setDimmed(true)
+                onVolumeDragStart()
+            },
             onDragRatio = onVolumeDragRatio,
-            onDragEnd = onVolumeDragEnd
+            onDragEnd = {
+                scrimView?.setDimmed(false)
+                onVolumeDragEnd()
+            }
         )
 
         runCatching {
+            windowManager.addView(scrim, scrimLp)
             windowManager.addView(mask, maskLp)
             windowManager.addView(vol, volLp)
             windowManager.addView(home, homeLp)
+            scrimView = scrim
+            scrimParams = scrimLp
             maskView = mask
             maskParams = maskLp
             volumeView = vol
@@ -172,6 +197,7 @@ class OverlayManager(
             runCatching { windowManager.removeView(home) }
             runCatching { windowManager.removeView(vol) }
             runCatching { windowManager.removeView(mask) }
+            runCatching { windowManager.removeView(scrim) }
         }
     }
 
@@ -180,18 +206,22 @@ class OverlayManager(
         attached = false
         volumeView?.destroy()
         maskView?.destroy()
+        scrimView?.destroy()
         homeBarView?.destroy()
 
         homeBarView?.let { runCatching { windowManager.removeView(it) } }
         volumeView?.let { runCatching { windowManager.removeView(it) } }
         maskView?.let { runCatching { windowManager.removeView(it) } }
+        scrimView?.let { runCatching { windowManager.removeView(it) } }
 
         homeBarView = null
         volumeView = null
         maskView = null
+        scrimView = null
         homeBarParams = null
         volumeParams = null
         maskParams = null
+        scrimParams = null
         volumeTouchable = false
     }
 
@@ -280,6 +310,7 @@ class OverlayManager(
             homeBarView?.setBarVisible(true)
             volumeView?.visibility = View.VISIBLE
             maskView?.visibility = View.VISIBLE
+            scrimView?.visibility = if (scrimView?.isDimActive() == true) View.VISIBLE else View.GONE
         } else {
             hideAllImmediately()
         }
@@ -288,10 +319,12 @@ class OverlayManager(
     private fun hideAllImmediately() {
         volumeView?.hideImmediately()
         maskView?.hideImmediately()
+        scrimView?.hideImmediately()
         homeBarView?.hideImmediately()
         homeBarView?.visibility = View.GONE
         volumeView?.visibility = View.GONE
         maskView?.visibility = View.GONE
+        scrimView?.visibility = View.GONE
         updateVolumeTouchability(false)
     }
 
