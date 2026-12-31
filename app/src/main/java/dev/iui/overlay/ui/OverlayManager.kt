@@ -77,20 +77,20 @@ class OverlayManager(
         )
 
         // Volume HUD & split Up/Down flat recessed masks pixel-calibrated from real iOS captures:
-        // - WIDE pill: left ≈ 0.0256*W, width ≈ 0.1189*W (centerX ≈ 0.0850*W)
-        // - NARROW pill: width ≈ 0.026*W, center-aligned at 0.0367*W
-        // - OVERSHOOT pill: ultra-thin ≈ 0.0115*W, centered at 0.0367*W, height stretches 1.18x
+        // - WIDE pill: left ≈ 0.0256*W (wider than narrowGapPx!), width ≈ 0.1189*W
+        // - NARROW pill: constant gap ≈ 0.0152*W from the live black mask edge (11px @ 724px);
+        //   when mask=0 (idle) left = 0.0152*W, when mask=9px (holding) left = 0.0276*W
+        // - OVERSHOOT pill: ultra-thin ≈ 0.0111*W, left pinned at mask + narrowGapPx
         // - Resting centerY ≈ 0.352*H (midpoint between physical Up/Down masks!)
         // - Volume UP flat mask: centerY ≈ 0.300*H (-0.052*H), total height ≈ 0.113*H
         // - Volume DOWN flat mask: centerY ≈ 0.404*H (+0.052*H), total height ≈ 0.113*H
-        // - Mask max depth ≈ 0.0125*W
+        // - Mask max depth ≈ 0.0134*W
         val wideW = (screenW * 0.1189f).coerceIn(dp(38f).toFloat(), dp(56f).toFloat())
         val wideLeft = (screenW * 0.0256f).coerceIn(dp(8f).toFloat(), dp(14f).toFloat())
-        val wideCenterX = wideLeft + wideW * 0.5f
 
         val narrowW = (screenW * 0.024f).coerceIn(dp(7.5f).toFloat(), dp(11f).toFloat())
         val narrowHoldW = (screenW * 0.019f).coerceIn(dp(6f).toFloat(), dp(9f).toFloat())
-        val narrowCenterX = (screenW * 0.0366f).coerceIn(dp(11f).toFloat(), dp(18f).toFloat())
+        val narrowGapPx = (screenW * 0.0152f).coerceIn(dp(4.8f).toFloat(), dp(7.6f).toFloat())
         val overshootW = (screenW * 0.0111f).coerceIn(dp(3.5f).toFloat(), dp(5.5f).toFloat())
 
         val dragW = (screenW * 0.130f).coerceIn(dp(42f).toFloat(), dp(60f).toFloat())
@@ -135,7 +135,10 @@ class OverlayManager(
             context = service,
             maskHalfHeightPx = maskHalfHeight,
             maskOffsetUpYPx = maskOffsetUpY,
-            maskOffsetDownYPx = maskOffsetDownY
+            maskOffsetDownYPx = maskOffsetDownY,
+            onMaskDepthChanged = { depthPx ->
+                volumeView?.stateMachine?.setLiveMaskDepth(depthPx)
+            }
         )
 
         // 3. Volume HUD capsule (starts NOT_TOUCHABLE so zero left-edge interference when hidden)
@@ -156,8 +159,8 @@ class OverlayManager(
             overshootWidthPx = overshootW,
             dragWidthPx = dragW,
             baseHeightPx = baseH,
-            wideCenterX = wideCenterX,
-            narrowCenterX = narrowCenterX,
+            wideLeftPx = wideLeft,
+            narrowGapPx = narrowGapPx,
             dragCenterX = dragCenterX,
             screenHeightPx = screenH.toFloat(),
             maskMaxDepthPx = maskMaxDepth,

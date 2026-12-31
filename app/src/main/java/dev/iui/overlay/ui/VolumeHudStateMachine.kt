@@ -29,8 +29,8 @@ class VolumeHudStateMachine(
     private val overshootWidthPx: Float,
     private val dragWidthPx: Float,
     private val baseHeightPxValue: Float,
-    private val wideCenterX: Float,
-    private val narrowCenterX: Float,
+    private val wideLeftPx: Float,
+    private val narrowGapPx: Float,
     private val dragCenterX: Float,
     private val screenHeightPx: Float,
     private val maskMaxDepthPx: Float,
@@ -69,6 +69,7 @@ class VolumeHudStateMachine(
     }
 
     private val hiddenCenterX = -(wideWidthPx * 0.65f + dp(12f))
+    private val hiddenLeftPx = hiddenCenterX - wideWidthPx * 0.5f
 
     // Exact measured one-sided polymer stretch displacements (relative to screen height)
     private val stretchLeadUpPx = screenHeightPx * 0.025f     // top stretches UP -0.025H
@@ -120,14 +121,28 @@ class VolumeHudStateMachine(
     private var wideSwellTarget: Float = 0f
     private var wideSwellDir: Float = 1f
 
-    // Base geometry (without strain/swell overlays) — smoothly approaches resting targets
+    // Base geometry (without strain/swell overlays) — left edge tracks mask depth rigidly in NARROW mode
     private var baseCurW: Float = wideWidthPx
     private var baseCurH: Float = baseHeightPxValue
-    private var baseCurCX: Float = hiddenCenterX
+    private var baseCurLeft: Float = hiddenLeftPx
 
     private var baseTargetW: Float = wideWidthPx
     private var baseTargetH: Float = baseHeightPxValue
-    private var baseTargetCX: Float = hiddenCenterX
+    private var baseTargetLeft: Float = hiddenLeftPx
+
+    // Live black bezel recess depth (0..maskMaxDepthPx) pushed from RecessedMaskOverlayView
+    private var liveMaskDepthPx: Float = 0f
+    private var prevLiveMaskDepthPx: Float = 0f
+
+    fun setLiveMaskDepth(depthPx: Float) {
+        val clamped = depthPx.coerceAtLeast(0f)
+        if (clamped == liveMaskDepthPx) return
+        liveMaskDepthPx = clamped
+        if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
+            baseTargetLeft = currentBaseLeftPx()
+            onWakeLoop()
+        }
+    }
 
     fun baseHeightPx(): Float = baseHeightPxValue
     fun wideWidthPx(): Float = wideWidthPx
@@ -217,8 +232,8 @@ class VolumeHudStateMachine(
         }
         onTouchabilityChanged(true)
         alpha.target = 1f
-        baseTargetCX = dragCenterX
         baseTargetW = dragWidthPx
+        baseTargetLeft = dragCenterX - dragWidthPx * 0.5f
         baseTargetH = baseHeightPxValue * 1.03f
         highlight.target = 0.65f
         onMaskTargetsChanged(0f, 0f)
@@ -248,7 +263,7 @@ class VolumeHudStateMachine(
             dragStrainTarget = 0f
             dragLabelAlphaTarget = 0f
             baseTargetW = wideWidthPx
-            baseTargetCX = wideCenterX
+            baseTargetLeft = maxOf(wideLeftPx, liveMaskDepthPx + narrowGapPx)
             baseTargetH = baseHeightPxValue
             highlight.target = 0f
             scheduleAutoHide()
@@ -267,9 +282,9 @@ class VolumeHudStateMachine(
         dragStrainTarget = 0f
         dragLabelAlphaTarget = 0f
         wideSwellTarget = 0f
-        baseTargetCX = hiddenCenterX
-        baseTargetH = baseHeightPxValue * 0.94f
         baseTargetW = narrowWidthPx
+        baseTargetLeft = hiddenCenterX - narrowWidthPx * 0.5f
+        baseTargetH = baseHeightPxValue * 0.94f
         onMaskTargetsChanged(0f, 0f)
         onTouchabilityChanged(false)
         onWakeLoop()
@@ -294,8 +309,10 @@ class VolumeHudStateMachine(
         baseTargetW = wideWidthPx
         baseCurH = baseHeightPxValue
         baseTargetH = baseHeightPxValue
-        baseCurCX = hiddenCenterX
-        baseTargetCX = hiddenCenterX
+        baseCurLeft = hiddenLeftPx
+        baseTargetLeft = hiddenLeftPx
+        liveMaskDepthPx = 0f
+        prevLiveMaskDepthPx = 0f
         widthPx.snapTo(wideWidthPx)
         heightPx.snapTo(baseHeightPxValue)
         centerX.snapTo(hiddenCenterX)
@@ -313,14 +330,31 @@ class VolumeHudStateMachine(
         moving = highlight.step(dt) || moving
 
         // 1. Direct exponential base geometry (~100ms WIDE <-> NARROW, zero extra phase lag)
+        // Track exact frame-by-frame mask depth delta so NARROW pill keeps a constant gap from the black recess
+        val maskDelta = liveMaskDepthPx - prevLiveMaskDepthPx
+        prevLiveMaskDepthPx = liveMaskDepthPx
+        if (mode == Mode.NARROW && maskDelta != 0f) {
+            baseCurLeft += maskDelta
+            baseTargetLeft = currentBaseLeftPx()
+        } else if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
+            baseTargetLeft = currentBaseLeftPx()
+        }
+
         val geoTau = if (mode == Mode.HIDDEN) 0.090f else TAU_GEOMETRY_SNAP
         baseCurW = expApproach(baseCurW, baseTargetW, dt, geoTau)
         baseCurH = expApproach(baseCurH, baseTargetH, dt, geoTau)
-        baseCurCX = expApproach(baseCurCX, baseTargetCX, dt, geoTau)
+        baseCurLeft = expApproach(baseCurLeft, baseTargetLeft, dt, geoTau)
+
+        if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
+            val minLeft = liveMaskDepthPx + narrowGapPx
+            if (baseCurLeft < minLeft) {
+                baseCurLeft = minLeft
+            }
+        }
 
         if (abs(baseCurW - baseTargetW) < 0.08f) baseCurW = baseTargetW else moving = true
         if (abs(baseCurH - baseTargetH) < 0.08f) baseCurH = baseTargetH else moving = true
-        if (abs(baseCurCX - baseTargetCX) < 0.08f) baseCurCX = baseTargetCX else moving = true
+        if (abs(baseCurLeft - baseTargetLeft) < 0.08f) baseCurLeft = baseTargetLeft else moving = true
 
         // 2. Direct curve-fitted exponential polymer stretch (hardware keys, RMSE = 0.0138 match!)
         val strainTau = if (abs(strainTarget) > abs(strain)) TAU_STRETCH_IN else TAU_STRETCH_OUT
@@ -347,7 +381,6 @@ class VolumeHudStateMachine(
         // 4. Compose final rendered geometry directly — zero secondary spring lag!
         var outW = baseCurW
         var outH = baseCurH
-        var outCX = baseCurCX
         var outOY = 0f
 
         val absS = abs(strain).coerceIn(0f, 1.15f)
@@ -372,8 +405,8 @@ class VolumeHudStateMachine(
 
             val thinMix = absS.coerceIn(0f, 1f)
             // Full symmetric squeeze directly down to exact measured 0.0111*W core!
+            // Left edge stays pinned at baseCurLeft (= liveMaskDepthPx + narrowGapPx in NARROW mode).
             outW = outW + (overshootWidthPx - outW) * thinMix
-            outCX = outCX + (narrowCenterX - outCX) * thinMix
         }
 
         val absDS = abs(dragStrain).coerceIn(0f, 1.0f)
@@ -396,6 +429,14 @@ class VolumeHudStateMachine(
             outOY += (curTop + curBot) * 0.5f
             // Keep centerX locked on dragCenterX; subtle symmetric volume-preserving squash (~6.8%)
             outW *= (1f - 0.068f * absDS)
+        }
+
+        // In DRAGGING mode anchor centerX so symmetric squash stays dead-center;
+        // otherwise anchor left edge so narrow bar keeps constant gap from the black mask.
+        val outCX = if (mode == Mode.DRAGGING) {
+            baseCurLeft + baseCurW * 0.5f
+        } else {
+            baseCurLeft + outW * 0.5f
         }
 
         if (wideSwell > 0.0005f) {
@@ -426,21 +467,20 @@ class VolumeHudStateMachine(
         }
     }
 
-    private fun currentBaseCenterX(): Float {
+    private fun currentBaseLeftPx(): Float {
         return when (mode) {
-            Mode.WIDE -> wideCenterX
-            Mode.NARROW -> narrowCenterX
-            Mode.DRAGGING -> dragCenterX
-            Mode.HIDDEN -> wideCenterX
+            Mode.WIDE -> maxOf(wideLeftPx, liveMaskDepthPx + narrowGapPx)
+            Mode.NARROW -> liveMaskDepthPx + narrowGapPx
+            Mode.DRAGGING -> dragCenterX - dragWidthPx * 0.5f
+            Mode.HIDDEN -> hiddenLeftPx
         }
     }
 
     private fun applyTargets(isUp: Boolean, isPressed: Boolean, hitBoundary: Boolean) {
         val baseW = currentBaseWidthPx(pressed = isPressed)
-        val baseCX = currentBaseCenterX()
         val baseH = baseHeightPxValue
 
-        baseTargetCX = baseCX
+        baseTargetLeft = currentBaseLeftPx()
 
         if (hitBoundary) {
             val dir = if (isUp) 1f else -1f

@@ -19,7 +19,8 @@ class RecessedMaskOverlayView(
     context: Context,
     private val maskHalfHeightPx: Float,
     private val maskOffsetUpYPx: Float,
-    private val maskOffsetDownYPx: Float
+    private val maskOffsetDownYPx: Float,
+    private val onMaskDepthChanged: (depthPx: Float) -> Unit = {}
 ) : View(context), Choreographer.FrameCallback {
 
     companion object {
@@ -55,10 +56,20 @@ class RecessedMaskOverlayView(
         ensureLoopRunning()
     }
 
+    private var lastReportedDepthPx = 0f
+
+    private fun reportDepthIfChanged(depthPx: Float) {
+        if (depthPx != lastReportedDepthPx) {
+            lastReportedDepthPx = depthPx
+            onMaskDepthChanged(depthPx)
+        }
+    }
+
     fun hideImmediately() {
         depthUp.snapTo(0f)
         depthDown.snapTo(0f)
         stopLoop()
+        reportDepthIfChanged(0f)
         invalidate()
     }
 
@@ -98,6 +109,7 @@ class RecessedMaskOverlayView(
 
         val mUp = depthUp.step(dt)
         val mDown = depthDown.step(dt)
+        reportDepthIfChanged(maxOf(depthUp.value, depthDown.value).coerceAtLeast(0f))
         invalidate()
 
         if (mUp || mDown) {
