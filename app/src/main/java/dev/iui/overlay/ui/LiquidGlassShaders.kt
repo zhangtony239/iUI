@@ -10,7 +10,8 @@ object LiquidGlassShaders {
     /**
      * Vertical Liquid Glass volume capsule tuned directly against native 1080p
      * `dev.idroid.panel` captures (both narrow & wide states, light & mid-tone UI):
-     * - Crisp ~1.1px pill SDF anti-aliasing (zero smoky outer blur halo)
+     * - Crisp ~1.1px pill SDF anti-aliasing
+     * - Measured 2D-Gaussian ambient shadow (narrow: σ=13.4px, 9.3% side / ~4.5–5.2% tip; wide: σ=30px, 7.2%)
      * - Even smoked neutral glass track (no blotchy diagonal caustic haze)
      * - Pixel-space razor-sharp (~1.3px) liquid fill boundary + thin 1px meniscus glint
      * - Directional dark refractive outer bezel (asymmetric depth, gently relieved at top crown)
@@ -108,12 +109,19 @@ object LiquidGlassShaders {
             bodyRgb = mix(bodyRgb, float3(0.04, 0.04, 0.055), bezelAlpha);
             bodyAlpha = clamp(bezelAlpha + bodyAlpha * (1.0 - bezelAlpha), 0.0, 0.98);
 
-            // Tight hairline contact edge outside d=0 (vanishes within ~2px — zero muddy halo)
-            float outD = max(d, 0.0) / sc;
-            float contact = exp(-outD * 1.85) * step(0.0, d) * 0.12;
+            // Measured iOS 2D-Gaussian ambient shadow (fitted from pure-white REF, RMSE = 0.25%):
+            // - Narrow: sigma = 13.4px @ 1080p (~4.9dp), side peak = 9.3%, top = 4.5%, bottom = 5.2%
+            // - Wide:   sigma = 30.0px @ 1080p (~10.9dp), peak = 7.2%
+            float shadowSigma = mix(13.4, 30.0, wideT) * sc;
+            float endBase = mix(0.48, 0.56, clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0));
+            float endAtten = mix(endBase, 1.0, wideT);
+            float sideFactor = mix(endAtten, 1.0, sideFacing * sideFacing);
+            float shadowAmp = mix(0.093, 0.072, wideT) * sideFactor;
+            float sNorm = max(d, 0.0) / max(shadowSigma, 1.0);
+            float ambientShadow = exp(-(sNorm * sNorm)) * step(0.0, d) * shadowAmp;
 
-            float finalAlpha = clamp(inside * bodyAlpha + (1.0 - inside) * contact, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
-            float3 rgb = mix(float3(0.02, 0.02, 0.03), bodyRgb, inside);
+            float finalAlpha = clamp(inside * bodyAlpha + (1.0 - inside) * ambientShadow, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
+            float3 rgb = mix(float3(0.0, 0.0, 0.0), bodyRgb, inside);
 
             return half4(rgb * finalAlpha, finalAlpha);
         }
