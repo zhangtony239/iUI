@@ -82,6 +82,11 @@ class VolumeHudStateMachine(
         private const val WIDE_RETRACT_Z_POWER = 1.5f
         private const val WIDE_CX_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CX_IN
 
+        // Continuous 120Hz hold sweep speed matched to VolumeController's 1/16 step per 40ms
+        // so the liquid fill glides steadily without 40ms discrete step-surge-brake pulses.
+        private const val HOLD_SWEEP_SPEED = 1.5625f
+        private const val HOLD_SWEEP_MAX_DRIFT = 0.125f
+
         private const val SETTLE_EPS = 0.0015f
     }
 
@@ -132,6 +137,10 @@ class VolumeHudStateMachine(
     val fill = SpringValue(0.5f, stiffness = 780f, dampingRatio = 0.97f, epsilon = 0.0005f)
     val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.95f)
     val highlight = SpringValue(0f, stiffness = 300f, dampingRatio = 0.92f)
+
+    // Continuous hold sweep direction (+1 up, -1 down, 0 idle) & latest AudioManager target
+    private var holdSweepDir: Int = 0
+    private var lastVolumeTarget: Float = 0.5f
 
     // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed (hardware keys)
     private var strain: Float = 0f
@@ -223,7 +232,11 @@ class VolumeHudStateMachine(
             else -> mode
         }
 
+        lastVolumeTarget = normalizedVolume
+        val hitEnd = (isUp && normalizedVolume >= 0.999f) || (!isUp && normalizedVolume <= 0.001f)
+
         if (wasHidden) {
+            holdSweepDir = 0
             fill.snapTo(normalizedVolume)
             onTouchabilityChanged(true)
             if (isNarrowRetracting) {
@@ -242,7 +255,19 @@ class VolumeHudStateMachine(
             syncBaseSpringsFromCur()
             alpha.snapTo(1f)
         } else {
-            fill.target = normalizedVolume
+            if (isHoldRepeat && !hitBoundary && !hitEnd && mode != Mode.DRAGGING) {
+                holdSweepDir = if (isUp) 1 else -1
+                // Gently prevent runaway drift if IPC stalls or external volume jumps
+                val drift = fill.value - normalizedVolume
+                if (drift > HOLD_SWEEP_MAX_DRIFT) {
+                    fill.value = normalizedVolume + HOLD_SWEEP_MAX_DRIFT
+                } else if (drift < -HOLD_SWEEP_MAX_DRIFT) {
+                    fill.value = normalizedVolume - HOLD_SWEEP_MAX_DRIFT
+                }
+            } else {
+                holdSweepDir = 0
+                fill.target = normalizedVolume
+            }
             if (mode != Mode.WIDE) {
                 isWideEntering = false
             }
@@ -253,7 +278,9 @@ class VolumeHudStateMachine(
 
         hitBoundaryNow = hitBoundary
         highlight.target = if (isHoldRepeat) 0.48f else 0.78f
-        highlight.impulse(if (isUp) 1.3f else 0.85f)
+        if (!isHoldRepeat) {
+            highlight.impulse(if (isUp) 1.3f else 0.85f)
+        }
 
         applyTargets(isUp = isUp, isPressed = isHoldRepeat, hitBoundary = hitBoundary)
 
@@ -265,6 +292,9 @@ class VolumeHudStateMachine(
         if (mode == Mode.HIDDEN) return
         isHolding = true
         holdingIsUp = isUp
+        if (!hitBoundaryNow && mode != Mode.DRAGGING) {
+            holdSweepDir = if (isUp) 1 else -1
+        }
         if (isUp) {
             onMaskTargetsChanged(maskMaxDepthPx, 0f)
         } else {
@@ -281,6 +311,8 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
+        holdSweepDir = 0
+        fill.target = lastVolumeTarget
         onMaskTargetsChanged(0f, 0f)
         highlight.target = 0f
 
@@ -299,6 +331,7 @@ class VolumeHudStateMachine(
     fun onDragStart(initialVolume: Float? = null) {
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
+        holdSweepDir = 0
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -355,6 +388,8 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
+        holdSweepDir = 0
+        fill.target = lastVolumeTarget
         isWideEntering = false
         mode = Mode.HIDDEN
         highlight.target = 0f
@@ -400,6 +435,7 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
+        holdSweepDir = 0
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -439,7 +475,20 @@ class VolumeHudStateMachine(
         val dt = dtSeconds.coerceIn(0.001f, 0.032f)
         var moving = false
 
-        moving = fill.step(dt) || moving
+        if (holdSweepDir != 0 && mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
+            val nextFill = (fill.value + holdSweepDir * HOLD_SWEEP_SPEED * dt).coerceIn(0f, 1f)
+            fill.value = nextFill
+            fill.target = nextFill
+            fill.velocity = holdSweepDir * HOLD_SWEEP_SPEED
+            if ((holdSweepDir > 0 && nextFill >= 1f) || (holdSweepDir < 0 && nextFill <= 0f)) {
+                holdSweepDir = 0
+                fill.velocity = 0f
+            } else {
+                moving = true
+            }
+        } else {
+            moving = fill.step(dt) || moving
+        }
         moving = alpha.step(dt) || moving
         moving = highlight.step(dt) || moving
 
