@@ -172,6 +172,7 @@ class VolumeHudOverlayView(
         shader.setFloatUniform("uFill", fillRatio)
         shader.setFloatUniform("uAlpha", currentAlpha.coerceIn(0f, 1f))
         shader.setFloatUniform("uHighlightBoost", stateMachine.highlight.value.coerceIn(0f, 1f))
+        shader.setFloatUniform("uScale", (density / 2.75f).coerceIn(0.75f, 1.5f))
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 

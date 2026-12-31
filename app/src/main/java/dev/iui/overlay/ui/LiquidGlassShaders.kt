@@ -8,12 +8,13 @@ package dev.iui.overlay.ui
 object LiquidGlassShaders {
 
     /**
-     * Vertical Liquid Glass volume capsule with:
-     * - Anti-aliased pill SDF
-     * - Subtle outer ambient lip shadow (reads on both white and black content)
-     * - Smoked translucent glass track
-     * - Bright pearlescent liquid fill rising from the bottom with glossy meniscus
-     * - Directional Fresnel rim specular highlight
+     * Vertical Liquid Glass volume capsule tuned directly against native 1080p
+     * `dev.idroid.panel` captures (both narrow & wide states, light & mid-tone UI):
+     * - Crisp ~1.1px pill SDF anti-aliasing (zero smoky outer blur halo)
+     * - Even smoked neutral glass track (no blotchy diagonal caustic haze)
+     * - Pixel-space razor-sharp (~1.3px) liquid fill boundary + thin 1px meniscus glint
+     * - Directional dark refractive outer bezel (asymmetric depth, gently relieved at top crown)
+     * - Concentrated top-arch glass specular crown + delicate bottom bounce & wide-pill side glint
      */
     const val LIQUID_GLASS_VOLUME_AGSL: String = """
         uniform float2 uSize;
@@ -22,69 +23,97 @@ object LiquidGlassShaders {
         uniform float uFill;
         uniform float uAlpha;
         uniform float uHighlightBoost;
+        uniform float uScale;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
         }
 
+        float2 capsuleNormal(float2 p, float2 b, float r) {
+            float2 q = abs(p) - b + float2(r);
+            float2 s = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+            if (q.x > 0.0 && q.y > 0.0) {
+                return normalize(q) * s;
+            }
+            return (q.x > q.y) ? float2(s.x, 0.0) : float2(0.0, s.y);
+        }
+
         half4 main(float2 fragCoord) {
+            float sc = max(uScale, 0.5);
             float2 p = fragCoord - uCapsuleCenter;
             float2 halfSize = max(uCapsuleSize * 0.5, float2(1.0, 1.0));
             float radius = min(halfSize.x, halfSize.y);
             float d = sdRoundBox(p, halfSize, radius);
+            float2 nrm = capsuleNormal(p, halfSize, radius);
 
-            // Soft outer halo shadow to ground the glass against bright apps
-            float shadowMask = exp(-max(d, 0.0) * 0.22) * step(0.0, d) * 0.16;
+            // Razor-sharp ~1.1px silhouette anti-aliasing
+            float inside = 1.0 - smoothstep(-0.55, 0.55, d);
 
-            // Main capsule anti-aliased silhouette
-            float inside = 1.0 - smoothstep(-0.85, 0.85, d);
-
-            // Normalized position inside capsule (-1..1)
-            float2 n = p / halfSize;
-            float ny = clamp((halfSize.y - p.y) / max(halfSize.y * 2.0, 1.0), 0.0, 1.0);
-
-            // Lighter, airier iOS 27 smoked frosted glass track
-            float3 trackBase = mix(float3(0.24, 0.25, 0.28), float3(0.36, 0.37, 0.40), 0.5 - 0.5 * n.x);
-            float trackAlpha = 0.50;
-
-            // Soft vertical sheen + subtle liquid caustic inside track
-            float c = ny * 1.35 - n.x * 0.22 - 0.70;
-            float caustic = exp(-(c * c) * 7.5) * 0.12;
-            trackBase += float3(caustic * 0.90, caustic * 0.94, caustic);
-
-            // Liquid fill rising from bottom with clean glossy edge
+            // Pixel-space liquid surface (~1.3px crisp edge regardless of capsule height)
+            float fullH = max(halfSize.y * 2.0, 1.0);
             float fillHeight = clamp(uFill, 0.0, 1.0);
-            float fillEdge = 1.0 - smoothstep(fillHeight - 0.008, fillHeight + 0.008, ny);
-            float m = (ny - fillHeight) / 0.018;
-            float meniscus = exp(-(m * m)) * step(0.02, fillHeight) * step(fillHeight, 0.99);
+            float fillPx = (halfSize.y - p.y) - fillHeight * fullH;
+            float fillEdge = 1.0 - smoothstep(-0.65, 0.65, fillPx);
 
-            // Crisp milky-white translucent liquid fill matching iOS
-            float3 fillColor = mix(float3(0.92, 0.93, 0.96), float3(0.995, 0.997, 1.0), 0.5 - 0.25 * n.x);
-            fillColor += float3(meniscus * 0.14);
-            float fillAlpha = 0.92;
+            // Clean neutral smoked glass track (matches iOS neutral gray over white & wallpaper)
+            float3 trackRgb = float3(0.14, 0.14, 0.155);
+            float trackAlpha = 0.49;
 
-            // Composite track and fill
-            float3 innerRgb = mix(trackBase, fillColor, fillEdge);
-            float innerAlpha = mix(trackAlpha, fillAlpha, fillEdge);
+            // Crisp milky-white translucent liquid fill (subtle icon bleed-through when expanded)
+            float3 fillRgb = float3(0.99, 0.995, 1.0);
+            float fillAlpha = 0.85;
 
-            // Crisp Liquid Glass Fresnel rim highlight wrapping the pill contour
-            float rimDist = abs(d + 0.85);
-            float rimBand = exp(-rimDist * 1.05);
-            float dirLight = clamp(0.48 + 0.38 * (-n.x * 0.55 - n.y * 0.65), 0.22, 1.0);
-            float rimStrength = rimBand * (0.48 + 0.36 * dirLight + 0.26 * uHighlightBoost);
+            // Hairline 1px bright meniscus glint right along the top liquid edge
+            float activeMen = step(0.015, fillHeight) * step(fillHeight, 0.985);
+            float m = (fillPx + 0.65 * sc) / (0.75 * sc);
+            float meniscus = exp(-(m * m)) * activeMen * 0.16;
+            fillRgb = clamp(fillRgb + float3(meniscus), 0.0, 1.0);
 
-            // Hairline specular inner gleam along top curve and left/right walls
-            float specLine = exp(-abs(d + 1.35) * 1.75) * clamp(-n.y * 0.55 + abs(n.x) * 0.45 + 0.15, 0.0, 1.0) * 0.36;
+            float3 bodyRgb = mix(trackRgb, fillRgb, fillEdge);
+            float bodyAlpha = mix(trackAlpha, fillAlpha, fillEdge);
 
-            innerRgb = mix(innerRgb, float3(1.0), clamp(rimStrength * 0.72 + specLine, 0.0, 0.88));
-            innerAlpha = clamp(innerAlpha + rimStrength * 0.32, 0.0, 0.98);
+            // Directional Liquid Glass specular crown seated INSIDE the dark outer bezel
+            float wideT = smoothstep(16.0 * sc, 52.0 * sc, halfSize.x);
+            float topFacing = clamp(-nrm.y, 0.0, 1.0);
+            float botFacing = clamp(nrm.y, 0.0, 1.0);
+            float sideFacing = abs(nrm.x);
 
-            // Delicate dark hairline right outside the glass edge for separation on pure white UI
-            float outerRim = exp(-abs(d) * 1.6) * 0.15;
+            float top2 = topFacing * topFacing;
+            float top3 = top2 * topFacing;
+            float bot3 = botFacing * botFacing * botFacing;
 
-            float finalAlpha = clamp(inside * innerAlpha + shadowMask * (1.0 - inside) + outerRim * (1.0 - inside) * 0.55, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
-            float3 rgb = mix(float3(0.05, 0.05, 0.07), innerRgb, inside);
+            float specDist = (d + 1.55 * sc) / (0.72 * sc);
+            float specLine = exp(-(specDist * specDist));
+
+            // Jewel-like inner top arch sheen (focused on narrow pill, crisp arc on wide pill)
+            float crownDist = (d + 1.65 * sc) / (1.85 * sc);
+            float crownGlow = exp(-(crownDist * crownDist)) * top2 * topFacing * (1.0 - wideT * 0.55);
+            float topArc = specLine * mix(top2, topFacing, 0.35) * mix(0.66, 0.84, wideT);
+            float botArc = specLine * bot3 * 0.24;
+            // Keep narrow side walls crisp & unwashed; allow delicate glint on expanded wide pill
+            float sideGlint = specLine * (sideFacing * sideFacing) * mix(0.04, 0.28, wideT);
+
+            float specTotal = clamp(topArc + crownGlow * 0.72 + botArc + sideGlint + specLine * uHighlightBoost * 0.20, 0.0, 0.90);
+            bodyRgb = mix(bodyRgb, float3(1.0), specTotal * mix(0.88, 0.48, fillEdge));
+            bodyAlpha = clamp(bodyAlpha + specTotal * 0.26 * (1.0 - fillEdge * 0.6), 0.0, 0.98);
+
+            // Crisp ~1.2px directional dark refractive bezel right on the capsule contour
+            // Slightly deeper on right/bottom walls, relieved at the top crown so specular sparkles cleanly
+            float bezelDist = (d + 0.15 * sc) / (0.62 * sc);
+            float bezelBand = exp(-(bezelDist * bezelDist));
+            float bezelDir = clamp(0.68 + 0.34 * (nrm.x * 0.72 + nrm.y * 0.40), 0.42, 1.0);
+            float crownRelief = 1.0 - top3 * 0.62;
+            float bezelAlpha = clamp(bezelBand * bezelDir * crownRelief * mix(0.56, 0.66, fillEdge), 0.0, 0.78);
+            bodyRgb = mix(bodyRgb, float3(0.04, 0.04, 0.055), bezelAlpha);
+            bodyAlpha = clamp(bezelAlpha + bodyAlpha * (1.0 - bezelAlpha), 0.0, 0.98);
+
+            // Tight hairline contact edge outside d=0 (vanishes within ~2px — zero muddy halo)
+            float outD = max(d, 0.0) / sc;
+            float contact = exp(-outD * 1.85) * step(0.0, d) * 0.12;
+
+            float finalAlpha = clamp(inside * bodyAlpha + (1.0 - inside) * contact, 0.0, 1.0) * clamp(uAlpha, 0.0, 1.0);
+            float3 rgb = mix(float3(0.02, 0.02, 0.03), bodyRgb, inside);
 
             return half4(rgb * finalAlpha, finalAlpha);
         }
