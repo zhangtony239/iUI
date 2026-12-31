@@ -388,9 +388,10 @@ class VolumeHudStateMachine(
                 baseTargetW = wideWidthPx
                 baseTargetH = baseH
             } else {
-                // Quick narrow tap against wall: crisp partial stretch impulse
-                strain = (strain + dir * 0.55f).coerceIn(-0.85f, 0.85f)
-                strainTarget = 0f
+                // Quick narrow tap against wall: animate smoothly outward from current strain
+                // (never teleport `strain` or set target back to 0 while the key is still down,
+                // otherwise it jumps -> rebounds -> dives again when hold kicks in at 135ms!)
+                strainTarget = dir * 0.65f
                 wideSwellTarget = 0f
                 baseTargetW = baseW
                 baseTargetH = baseH
