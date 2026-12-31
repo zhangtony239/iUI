@@ -26,8 +26,7 @@ class HomeBarOverlayView(
     private val pillWidthPx: Float,
     private val pillHeightPx: Float,
     private val restingBottomMarginPx: Float,
-    private val onTriggerHome: () -> Unit,
-    private val onExpandedZoneChanged: (expanded: Boolean) -> Unit = {}
+    private val onTriggerHome: () -> Unit
 ) : View(context), Choreographer.FrameCallback {
 
     private val density = resources.displayMetrics.density
@@ -54,11 +53,10 @@ class HomeBarOverlayView(
 
     private var downY = 0f
     private var isDragging = false
-    private var zoneExpanded = false
     private var velocityTracker: VelocityTracker? = null
 
     init {
-        isClickable = true
+        isClickable = false
         isFocusable = false
         setWillNotDraw(false)
     }
@@ -91,15 +89,8 @@ class HomeBarOverlayView(
         liftY.snapTo(0f)
         stretchScaleX.snapTo(1f)
         dragGlow.snapTo(0f)
-        setZoneExpanded(false)
         stopLoop()
         invalidate()
-    }
-
-    private fun setZoneExpanded(expanded: Boolean) {
-        if (zoneExpanded == expanded) return
-        zoneExpanded = expanded
-        onExpandedZoneChanged(expanded)
     }
 
     fun destroy() {
@@ -155,11 +146,6 @@ class HomeBarOverlayView(
             choreographer.postFrameCallback(this)
         } else {
             loopRunning = false
-            // Shrink back to the low 28dp safe zone only after the settle animation finishes,
-            // avoiding mid-flight WindowManager relayout jitter.
-            if (!isDragging) {
-                setZoneExpanded(false)
-            }
         }
     }
 
@@ -207,7 +193,6 @@ class HomeBarOverlayView(
             MotionEvent.ACTION_DOWN -> {
                 downY = event.rawY
                 isDragging = true
-                setZoneExpanded(true)
                 releaseVelocityTracker()
                 velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 stretchScaleX.target = 1.045f

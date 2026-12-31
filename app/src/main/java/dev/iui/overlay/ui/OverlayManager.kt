@@ -1,10 +1,12 @@
 package dev.iui.overlay.ui
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 
@@ -36,9 +38,8 @@ class OverlayManager(
 
     private var homeBarView: HomeBarOverlayView? = null
     private var homeBarParams: WindowManager.LayoutParams? = null
-    private var homeBarExpanded = false
-    private var homeBarCollapsedWinH = 0
-    private var homeBarExpandedWinH = 0
+    private var homeBarTouchView: View? = null
+    private var homeBarTouchParams: WindowManager.LayoutParams? = null
 
     private var scrimView: DimScrimOverlayView? = null
     private var scrimParams: WindowManager.LayoutParams? = null
@@ -79,19 +80,18 @@ class OverlayManager(
         val restBottom = if (isLandscape) dp(8.5f).toFloat() else dp(9f).toFloat()
 
         val homeWinW = (pillW + dp(40f)).toInt().coerceAtMost(screenW)
-        // Dynamic safe zone for both portrait & landscape: low 28dp while idle, expanding to full 56dp
-        // while dragging so bottom App controls stay clickable with full 26dp lift feel and cancel room.
-        val homeCollapsedH = dp(28f)
-        val homeExpandedH = dp(56f)
-        homeBarCollapsedWinH = homeCollapsedH
-        homeBarExpandedWinH = homeExpandedH
-        homeBarExpanded = false
+        // Decouple visual and touch windows (zero updateViewLayout, zero Surface resize jitter):
+        // - Visual window stays permanently 56dp (FLAG_NOT_TOUCHABLE) for full 26dp lift headroom.
+        // - Touch window stays permanently 28dp so bottom App controls above 28dp stay clickable
+        //   while active drags keep tracking past 28dp via InputDispatcher + event.rawY.
+        val homeVisualH = dp(56f)
+        val homeTouchH = dp(28f)
 
         val homeLp = createBaseParams(
             width = homeWinW,
-            height = homeCollapsedH,
+            height = homeVisualH,
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-            extraFlags = 0
+            extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         )
 
         val home = HomeBarOverlayView(
@@ -99,11 +99,26 @@ class OverlayManager(
             pillWidthPx = pillW,
             pillHeightPx = pillH,
             restingBottomMarginPx = restBottom,
-            onTriggerHome = onTriggerHome,
-            onExpandedZoneChanged = { expanded ->
-                updateHomeBarZoneHeight(expanded)
-            }
+            onTriggerHome = onTriggerHome
         )
+
+        val homeTouchLp = createBaseParams(
+            width = homeWinW,
+            height = homeTouchH,
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            extraFlags = 0
+        )
+
+        val homeTouch = object : View(service) {
+            @SuppressLint("ClickableViewAccessibility")
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                return home.onTouchEvent(event)
+            }
+        }.apply {
+            isClickable = true
+            isFocusable = false
+            setWillNotDraw(true)
+        }
 
         // 0. Full-screen background dim scrim (sits beneath HUD while touch-dragging)
         val scrimLp = createBaseParams(
@@ -183,14 +198,18 @@ class OverlayManager(
                 windowManager.addView(scrim, scrimLp)
                 windowManager.addView(landVol, volLp)
                 windowManager.addView(home, homeLp)
+                windowManager.addView(homeTouch, homeTouchLp)
                 scrimView = scrim
                 scrimParams = scrimLp
                 landscapeVolumeView = landVol
                 volumeParams = volLp
                 homeBarView = home
                 homeBarParams = homeLp
+                homeBarTouchView = homeTouch
+                homeBarTouchParams = homeTouchLp
                 attached = true
             }.onFailure {
+                runCatching { windowManager.removeView(homeTouch) }
                 runCatching { windowManager.removeView(home) }
                 runCatching { windowManager.removeView(landVol) }
                 runCatching { windowManager.removeView(scrim) }
@@ -297,6 +316,7 @@ class OverlayManager(
             windowManager.addView(mask, maskLp)
             windowManager.addView(vol, volLp)
             windowManager.addView(home, homeLp)
+            windowManager.addView(homeTouch, homeTouchLp)
             scrimView = scrim
             scrimParams = scrimLp
             maskView = mask
@@ -305,8 +325,11 @@ class OverlayManager(
             volumeParams = volLp
             homeBarView = home
             homeBarParams = homeLp
+            homeBarTouchView = homeTouch
+            homeBarTouchParams = homeTouchLp
             attached = true
         }.onFailure {
+            runCatching { windowManager.removeView(homeTouch) }
             runCatching { windowManager.removeView(home) }
             runCatching { windowManager.removeView(vol) }
             runCatching { windowManager.removeView(mask) }
@@ -323,19 +346,21 @@ class OverlayManager(
         scrimView?.destroy()
         homeBarView?.destroy()
 
+        homeBarTouchView?.let { runCatching { windowManager.removeView(it) } }
         homeBarView?.let { runCatching { windowManager.removeView(it) } }
         volumeView?.let { runCatching { windowManager.removeView(it) } }
         landscapeVolumeView?.let { runCatching { windowManager.removeView(it) } }
         maskView?.let { runCatching { windowManager.removeView(it) } }
         scrimView?.let { runCatching { windowManager.removeView(it) } }
 
+        homeBarTouchView = null
         homeBarView = null
         volumeView = null
         landscapeVolumeView = null
         maskView = null
         scrimView = null
+        homeBarTouchParams = null
         homeBarParams = null
-        homeBarExpanded = false
         volumeParams = null
         maskParams = null
         scrimParams = null
@@ -358,6 +383,7 @@ class OverlayManager(
             hideAllImmediately()
         } else {
             homeBarView?.visibility = View.VISIBLE
+            homeBarTouchView?.visibility = View.VISIBLE
             volumeView?.visibility = View.VISIBLE
             landscapeVolumeView?.visibility = View.VISIBLE
             maskView?.visibility = View.VISIBLE
@@ -435,6 +461,7 @@ class OverlayManager(
         val shouldShowHome = !silenced && screenInteractive
         if (shouldShowHome) {
             homeBarView?.visibility = View.VISIBLE
+            homeBarTouchView?.visibility = View.VISIBLE
             homeBarView?.setBarVisible(true)
             volumeView?.visibility = View.VISIBLE
             landscapeVolumeView?.visibility = View.VISIBLE
@@ -452,20 +479,12 @@ class OverlayManager(
         scrimView?.hideImmediately()
         homeBarView?.hideImmediately()
         homeBarView?.visibility = View.GONE
+        homeBarTouchView?.visibility = View.GONE
         volumeView?.visibility = View.GONE
         landscapeVolumeView?.visibility = View.GONE
         maskView?.visibility = View.GONE
         scrimView?.visibility = View.GONE
         updateVolumeTouchability(false)
-    }
-
-    private fun updateHomeBarZoneHeight(expanded: Boolean) {
-        if (!attached || homeBarExpanded == expanded) return
-        val v = homeBarView ?: return
-        val lp = homeBarParams ?: return
-        homeBarExpanded = expanded
-        lp.height = if (expanded) homeBarExpandedWinH else homeBarCollapsedWinH
-        runCatching { windowManager.updateViewLayout(v, lp) }
     }
 
     private fun updateVolumeTouchability(touchable: Boolean) {
