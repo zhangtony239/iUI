@@ -105,7 +105,7 @@ class OverlayManager(
         val maskOffsetDownY = screenH * 0.051f
 
         val volumeWinW = (wideLeft + dragW + dp(26f)).toInt().coerceAtMost(screenW)
-        val volumeWinH = (screenH * 0.255f).toInt().coerceAtLeast((baseH + dp(96f)).toInt())
+        val volumeWinH = (screenH * 0.265f).toInt().coerceAtLeast((baseH + dp(112f)).toInt())
         val volumeCenterY = (screenH * 0.351f).toInt()
         val volumeTopY = (volumeCenterY - volumeWinH / 2).coerceAtLeast(dp(48f))
 

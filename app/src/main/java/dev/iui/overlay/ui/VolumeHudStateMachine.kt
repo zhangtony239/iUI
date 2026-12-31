@@ -51,6 +51,10 @@ class VolumeHudStateMachine(
         // Exact curve-fitted time constants from 120fps iOS video captures
         private const val TAU_STRETCH_IN = 0.180f    // RMSE = 0.0138 on 082215 max hold
         private const val TAU_STRETCH_OUT = 0.068f   // ~160ms clean release snap-back
+        private const val TAU_DRAG_STRETCH_IN = 0.055f
+        private const val TAU_DRAG_STRETCH_OUT = 0.085f
+        private const val TAU_LABEL_IN = 0.070f
+        private const val TAU_LABEL_OUT = 0.095f
         private const val TAU_WIDE_SWELL_IN = 0.105f // RMSE = 0.0267 on 082027 99->100
         private const val TAU_WIDE_SWELL_OUT = 0.220f
         private const val TAU_GEOMETRY_SNAP = 0.055f // crisp ~100ms WIDE <-> NARROW
@@ -71,6 +75,12 @@ class VolumeHudStateMachine(
     private val stretchTrailUpPx = screenHeightPx * 0.008f    // bottom creeps UP -0.008H
     private val stretchLeadDownPx = screenHeightPx * 0.021f   // bottom stretches DOWN +0.021H
     private val stretchTrailDownPx = screenHeightPx * 0.007f  // top creeps DOWN +0.007H
+
+    // Touch-drag overscroll stretch (calibrated from real iOS comparison screenshots):
+    // stays centered on dragCenterX (zero left squeeze), volume-preserving ~6.8% symmetric squash,
+    // gentle shift along the vertical axis (lead +10.5% baseH, trail +3.8% baseH).
+    private val dragStretchLeadPx = baseHeightPxValue * 0.105f
+    private val dragStretchTrailPx = baseHeightPxValue * 0.038f
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { hide() }
@@ -93,9 +103,17 @@ class VolumeHudStateMachine(
     val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.95f)
     val highlight = SpringValue(0f, stiffness = 300f, dampingRatio = 0.92f)
 
-    // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed
+    // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed (hardware keys)
     private var strain: Float = 0f
     private var strainTarget: Float = 0f
+
+    // Dedicated centered rubbery strain for touch-dragging past 0% / 100% (no left-edge shrink)
+    private var dragStrain: Float = 0f
+    private var dragStrainTarget: Float = 0f
+
+    // Fade factor (0..1) for the "音量" label displayed above the capsule during touch-dragging
+    private var dragLabelAlpha: Float = 0f
+    private var dragLabelAlphaTarget: Float = 0f
 
     // Direct exponential swell for wide 99->100 / 1->0 "咕咚" tap (+1 = peak swell)
     private var wideSwell: Float = 0f
@@ -114,7 +132,9 @@ class VolumeHudStateMachine(
     fun baseHeightPx(): Float = baseHeightPxValue
     fun wideWidthPx(): Float = wideWidthPx
     fun narrowWidthPx(): Float = narrowWidthPx
+    fun dragWidthPx(): Float = dragWidthPx
     fun maxWidthPx(): Float = dragWidthPx
+    fun labelAlpha(): Float = dragLabelAlpha
     fun dragRightBoundPx(): Float = dragCenterX + dragWidthPx * 0.5f + dp(18f)
 
     fun onVolumeStep(
@@ -189,6 +209,8 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
         strainTarget = 0f
+        dragStrainTarget = 0f
+        dragLabelAlphaTarget = 1f
         wideSwellTarget = 0f
         if (initialVolume != null) {
             fill.target = initialVolume.coerceIn(0f, 1f)
@@ -205,10 +227,16 @@ class VolumeHudStateMachine(
 
     fun onDragScrub(normalizedVolume: Float, rawRatio: Float) {
         fill.target = normalizedVolume
-        when {
-            rawRatio < 0f -> strainTarget = -((-rawRatio).coerceAtMost(0.35f) / 0.35f) * 0.90f
-            rawRatio > 1f -> strainTarget = ((rawRatio - 1f).coerceAtMost(0.35f) / 0.35f) * 0.90f
-            else -> strainTarget = 0f
+        dragStrainTarget = when {
+            rawRatio < 0f -> {
+                val over = -rawRatio
+                -(1f - exp((-over / 0.30f).toDouble()).toFloat())
+            }
+            rawRatio > 1f -> {
+                val over = rawRatio - 1f
+                1f - exp((-over / 0.30f).toDouble()).toFloat()
+            }
+            else -> 0f
         }
         onWakeLoop()
     }
@@ -217,6 +245,8 @@ class VolumeHudStateMachine(
         if (mode == Mode.DRAGGING) {
             mode = Mode.WIDE
             strainTarget = 0f
+            dragStrainTarget = 0f
+            dragLabelAlphaTarget = 0f
             baseTargetW = wideWidthPx
             baseTargetCX = wideCenterX
             baseTargetH = baseHeightPxValue
@@ -234,6 +264,8 @@ class VolumeHudStateMachine(
         alpha.target = 0f
         highlight.target = 0f
         strainTarget = 0f
+        dragStrainTarget = 0f
+        dragLabelAlphaTarget = 0f
         wideSwellTarget = 0f
         baseTargetCX = hiddenCenterX
         baseTargetH = baseHeightPxValue * 0.94f
@@ -252,6 +284,10 @@ class VolumeHudStateMachine(
         highlight.snapTo(0f)
         strain = 0f
         strainTarget = 0f
+        dragStrain = 0f
+        dragStrainTarget = 0f
+        dragLabelAlpha = 0f
+        dragLabelAlphaTarget = 0f
         wideSwell = 0f
         wideSwellTarget = 0f
         baseCurW = wideWidthPx
@@ -286,10 +322,19 @@ class VolumeHudStateMachine(
         if (abs(baseCurH - baseTargetH) < 0.08f) baseCurH = baseTargetH else moving = true
         if (abs(baseCurCX - baseTargetCX) < 0.08f) baseCurCX = baseTargetCX else moving = true
 
-        // 2. Direct curve-fitted exponential polymer stretch (RMSE = 0.0138 match!)
+        // 2. Direct curve-fitted exponential polymer stretch (hardware keys, RMSE = 0.0138 match!)
         val strainTau = if (abs(strainTarget) > abs(strain)) TAU_STRETCH_IN else TAU_STRETCH_OUT
         strain = expApproach(strain, strainTarget, dt, strainTau)
         if (abs(strain - strainTarget) < SETTLE_EPS) strain = strainTarget else moving = true
+
+        // 2b. Touch-drag centered rubbery overscroll + "音量" label fade
+        val dragStrainTau = if (abs(dragStrainTarget) > abs(dragStrain)) TAU_DRAG_STRETCH_IN else TAU_DRAG_STRETCH_OUT
+        dragStrain = expApproach(dragStrain, dragStrainTarget, dt, dragStrainTau)
+        if (abs(dragStrain - dragStrainTarget) < SETTLE_EPS) dragStrain = dragStrainTarget else moving = true
+
+        val labelTau = if (dragLabelAlphaTarget > dragLabelAlpha) TAU_LABEL_IN else TAU_LABEL_OUT
+        dragLabelAlpha = expApproach(dragLabelAlpha, dragLabelAlphaTarget, dt, labelTau)
+        if (abs(dragLabelAlpha - dragLabelAlphaTarget) < SETTLE_EPS) dragLabelAlpha = dragLabelAlphaTarget else moving = true
 
         // 3. Direct curve-fitted wide "咕咚" swell (tau = 0.105s up, 0.220s settle)
         if (wideSwellTarget > 0f && wideSwell >= wideSwellTarget * 0.94f) {
@@ -329,6 +374,28 @@ class VolumeHudStateMachine(
             // Full symmetric squeeze directly down to exact measured 0.0111*W core!
             outW = outW + (overshootWidthPx - outW) * thinMix
             outCX = outCX + (narrowCenterX - outCX) * thinMix
+        }
+
+        val absDS = abs(dragStrain).coerceIn(0f, 1.0f)
+        if (absDS > 0.0005f) {
+            val deltaTop: Float
+            val deltaBot: Float
+            if (dragStrain > 0f) {
+                deltaTop = -dragStretchLeadPx * absDS
+                deltaBot = -dragStretchTrailPx * absDS
+            } else {
+                deltaTop = dragStretchTrailPx * absDS
+                deltaBot = dragStretchLeadPx * absDS
+            }
+            val restTop = -outH * 0.5f
+            val restBot = outH * 0.5f
+            val curTop = restTop + deltaTop
+            val curBot = restBot + deltaBot
+
+            outH = (curBot - curTop).coerceAtLeast(baseHeightPxValue * 0.90f)
+            outOY += (curTop + curBot) * 0.5f
+            // Keep centerX locked on dragCenterX; subtle symmetric volume-preserving squash (~6.8%)
+            outW *= (1f - 0.068f * absDS)
         }
 
         if (wideSwell > 0.0005f) {

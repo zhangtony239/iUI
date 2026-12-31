@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RuntimeShader
+import android.graphics.Typeface
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
@@ -55,6 +56,12 @@ class VolumeHudOverlayView(
     }
     private val speakerPath = Path()
     private val arcRect = RectF()
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+        setShadowLayer(dp(4f), 0f, dp(1f), Color.argb(95, 0, 0, 0))
+    }
 
     private val choreographer = Choreographer.getInstance()
     private var loopRunning = false
@@ -169,6 +176,31 @@ class VolumeHudOverlayView(
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 
         drawSpeakerGlyph(canvas, centerX, centerY, w, h, fillRatio, currentAlpha)
+        drawVolumeLabel(canvas, centerX, centerY - h * 0.5f, currentAlpha)
+    }
+
+    private fun drawVolumeLabel(
+        canvas: Canvas,
+        centerX: Float,
+        capsuleTopY: Float,
+        hudAlpha: Float
+    ) {
+        val labelAlpha = (stateMachine.labelAlpha() * hudAlpha).coerceIn(0f, 1f)
+        if (labelAlpha <= 0.01f) return
+
+        val dragW = stateMachine.dragWidthPx()
+        labelPaint.textSize = (dragW * 0.225f).coerceIn(dp(11.5f), dp(15f))
+        labelPaint.alpha = (labelAlpha * 255f).roundToInt().coerceIn(0, 255)
+        labelPaint.setShadowLayer(
+            dp(4f),
+            0f,
+            dp(1f),
+            Color.argb((labelAlpha * 95f).roundToInt().coerceIn(0, 255), 0, 0, 0)
+        )
+
+        val gapPx = dragW * 0.16f
+        val baselineY = capsuleTopY - gapPx - labelPaint.fontMetrics.descent
+        canvas.drawText("音量", centerX, baselineY, labelPaint)
     }
 
     private fun drawSpeakerGlyph(
@@ -293,18 +325,8 @@ class VolumeHudOverlayView(
     }
 
     private fun dispatchRelativeDragY(y: Float, trackHeight: Float) {
-        val safeTrackH = trackHeight.coerceAtLeast(1f)
-        var rawRatio = dragStartRatio + (dragStartY - y) / safeTrackH
-        val maxOverscroll = 0.35f
-        if (rawRatio > 1f + maxOverscroll) {
-            val excess = rawRatio - (1f + maxOverscroll)
-            dragStartY -= excess * safeTrackH
-            rawRatio = 1f + maxOverscroll
-        } else if (rawRatio < -maxOverscroll) {
-            val excess = rawRatio - (-maxOverscroll)
-            dragStartY -= excess * safeTrackH
-            rawRatio = -maxOverscroll
-        }
+        // Keep dragStartY anchored for the full gesture so reversing after overscroll waits to cross 0/1
+        val rawRatio = dragStartRatio + (dragStartY - y) / trackHeight.coerceAtLeast(1f)
         val clamped = rawRatio.coerceIn(0f, 1f)
         stateMachine.onDragScrub(clamped, rawRatio)
         onDragRatio(rawRatio)
