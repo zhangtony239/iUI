@@ -28,12 +28,12 @@ class VolumeController(
     }
 
     companion object {
-        // Measured across 7 full 0->100 / 100->0 sweeps in dev.idroid.panel:
-        // Total sweep duration = 619–637ms (mean ~629ms) for 16 steps => ~42ms/step.
-        // Haptic ticks fire every 2 steps (~89.7ms apart => 8 ticks per full sweep).
-        private const val INITIAL_HOLD_DELAY_MS = 135L
-        private const val REPEAT_INTERVAL_MS = 42L
-        private const val HAPTIC_HOLD_MIN_INTERVAL_MS = 84L
+        // Side-by-side benchmarked against live dev.idroid.panel:
+        // - iDroid sweep intervals: [101, 77, 99, 77, 91] / [77, 91, 81, 85] ms
+        // - Target exact sequence: t=0, +95ms, then every 2×40ms = +80ms (~615ms total).
+        private const val INITIAL_HOLD_DELAY_MS = 95L
+        private const val REPEAT_INTERVAL_MS = 40L
+        private const val HAPTIC_END_MIN_GAP_MS = 50L
         private const val IOS_VOLUME_STEPS = 16
     }
 
@@ -246,10 +246,11 @@ class VolumeController(
                 lastStepHapticAt = now
                 playTickHaptic(isBoundary = hitEnd)
             } else {
-                // Continuous sweep: match real iOS 8-tick cadence (~88–90ms, every 2 steps).
-                // On arrival at 0% / 100%, stay subtle and go completely silent while held past end.
+                // Continuous sweep: fire strictly on every odd repeat index (1, 3, 5, ...),
+                // avoiding any racing elapsed-time gate that caused 165ms skipped ticks!
                 holdStepCounter++
-                if (hitEnd || (holdStepCounter % 2 == 0 && now - lastStepHapticAt >= HAPTIC_HOLD_MIN_INTERVAL_MS)) {
+                val isOddTick = (holdStepCounter % 2 == 1)
+                if (isOddTick || (hitEnd && now - lastStepHapticAt >= HAPTIC_END_MIN_GAP_MS)) {
                     lastStepHapticAt = now
                     playTickHaptic(isBoundary = hitEnd)
                 }
@@ -315,12 +316,12 @@ class VolumeController(
         val attrs = if (useTouchUsage) touchVibrationAttrs else hardwareVibrationAttrs
 
         if (vib != null && vib.hasVibrator()) {
-            // Tier 0: Xiaomi/HyperOS RichTap DynamicEffect transient peak (active-braked FIFO ROM —
-            // exact same crisp tactile unit used by `dev.idroid.panel`, NOT flat direct_play!)
+            // Tier 0: Xiaomi/HyperOS RichTap DynamicEffect transient peak (active-braked FIFO ROM).
+            // Tuned warmer/rounder (Frequency 40–48 instead of sharp 68–78) per on-device A/B feel.
             val richTapOk = when {
-                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 95, frequency = 68)
-                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 78, frequency = 74)
-                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 64, frequency = 78)
+                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 90, frequency = 40)
+                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 74, frequency = 48)
+                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 62, frequency = 46)
             }
             if (richTapOk) return
 
