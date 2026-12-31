@@ -26,7 +26,8 @@ class HomeBarOverlayView(
     private val pillWidthPx: Float,
     private val pillHeightPx: Float,
     private val restingBottomMarginPx: Float,
-    private val onTriggerHome: () -> Unit
+    private val onTriggerHome: () -> Unit,
+    private val onExpandedZoneChanged: (expanded: Boolean) -> Unit = {}
 ) : View(context), Choreographer.FrameCallback {
 
     private val density = resources.displayMetrics.density
@@ -53,6 +54,7 @@ class HomeBarOverlayView(
 
     private var downY = 0f
     private var isDragging = false
+    private var zoneExpanded = false
     private var velocityTracker: VelocityTracker? = null
 
     init {
@@ -89,8 +91,15 @@ class HomeBarOverlayView(
         liftY.snapTo(0f)
         stretchScaleX.snapTo(1f)
         dragGlow.snapTo(0f)
+        setZoneExpanded(false)
         stopLoop()
         invalidate()
+    }
+
+    private fun setZoneExpanded(expanded: Boolean) {
+        if (zoneExpanded == expanded) return
+        zoneExpanded = expanded
+        onExpandedZoneChanged(expanded)
     }
 
     fun destroy() {
@@ -140,12 +149,19 @@ class HomeBarOverlayView(
         moving = stretchScaleX.step(dt) || moving
         moving = dragGlow.step(dt) || moving
 
+        if (!isDragging && zoneExpanded && liftY.value <= dp(11f) && liftY.target <= dp(0.5f)) {
+            setZoneExpanded(false)
+        }
+
         invalidate()
 
         if (moving) {
             choreographer.postFrameCallback(this)
         } else {
             loopRunning = false
+            if (!isDragging) {
+                setZoneExpanded(false)
+            }
         }
     }
 
@@ -193,6 +209,7 @@ class HomeBarOverlayView(
             MotionEvent.ACTION_DOWN -> {
                 downY = event.rawY
                 isDragging = true
+                setZoneExpanded(true)
                 releaseVelocityTracker()
                 velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 stretchScaleX.target = 1.045f
@@ -205,8 +222,7 @@ class HomeBarOverlayView(
                 if (!isDragging) return false
                 velocityTracker?.addMovement(event)
                 val pullPx = (downY - event.rawY).coerceAtLeast(0f)
-                val availableHeadroom = (height - restingBottomMarginPx - pillHeightPx - dp(1.5f)).coerceAtLeast(dp(4f))
-                val maxLift = minOf(dp(26f), availableHeadroom)
+                val maxLift = dp(26f)
                 val easedLift = maxLift * tanh((pullPx / dp(42f)).toDouble()).toFloat()
                 liftY.target = easedLift
                 stretchScaleX.target = 1.045f + (easedLift / maxLift) * 0.06f
@@ -222,7 +238,10 @@ class HomeBarOverlayView(
                 val upwardVelocity = -(velocityTracker?.yVelocity ?: 0f)
                 val pullPx = (downY - event.rawY).coerceAtLeast(0f)
 
-                val shouldGoHome = pullPx >= dp(18f) || (pullPx >= dp(8f) && upwardVelocity >= dp(580f))
+                val isPullingBack = upwardVelocity < -dp(120f)
+                val shouldGoHome = !isPullingBack && (
+                    pullPx >= dp(18f) || (pullPx >= dp(8f) && upwardVelocity >= dp(580f))
+                )
                 if (shouldGoHome) {
                     liftY.impulse(dp(120f))
                     onTriggerHome()

@@ -36,6 +36,9 @@ class OverlayManager(
 
     private var homeBarView: HomeBarOverlayView? = null
     private var homeBarParams: WindowManager.LayoutParams? = null
+    private var homeBarExpanded = false
+    private var homeBarCollapsedWinH = 0
+    private var homeBarExpandedWinH = 0
 
     private var scrimView: DimScrimOverlayView? = null
     private var scrimParams: WindowManager.LayoutParams? = null
@@ -76,12 +79,17 @@ class OverlayManager(
         val restBottom = if (isLandscape) dp(8.5f).toFloat() else dp(9f).toFloat()
 
         val homeWinW = (pillW + dp(40f)).toInt().coerceAtMost(screenW)
-        // Portrait safe zone halved (56dp -> 28dp) so bottom App controls stay easily clickable
-        val homeWinH = if (isLandscape) dp(56f) else dp(28f)
+        // Portrait uses dynamic safe zone: low 28dp while idle, expanding to full 56dp while dragging
+        // so bottom App controls stay clickable while preserving the full 26dp lift feel and cancel room.
+        val homeCollapsedH = if (isLandscape) dp(56f) else dp(28f)
+        val homeExpandedH = dp(56f)
+        homeBarCollapsedWinH = homeCollapsedH
+        homeBarExpandedWinH = homeExpandedH
+        homeBarExpanded = false
 
         val homeLp = createBaseParams(
             width = homeWinW,
-            height = homeWinH,
+            height = homeCollapsedH,
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
             extraFlags = 0
         )
@@ -91,7 +99,10 @@ class OverlayManager(
             pillWidthPx = pillW,
             pillHeightPx = pillH,
             restingBottomMarginPx = restBottom,
-            onTriggerHome = onTriggerHome
+            onTriggerHome = onTriggerHome,
+            onExpandedZoneChanged = { expanded ->
+                updateHomeBarZoneHeight(expanded)
+            }
         )
 
         // 0. Full-screen background dim scrim (sits beneath HUD while touch-dragging)
@@ -324,6 +335,7 @@ class OverlayManager(
         maskView = null
         scrimView = null
         homeBarParams = null
+        homeBarExpanded = false
         volumeParams = null
         maskParams = null
         scrimParams = null
@@ -445,6 +457,15 @@ class OverlayManager(
         maskView?.visibility = View.GONE
         scrimView?.visibility = View.GONE
         updateVolumeTouchability(false)
+    }
+
+    private fun updateHomeBarZoneHeight(expanded: Boolean) {
+        if (!attached || isLandscapeAttached || homeBarExpanded == expanded) return
+        val v = homeBarView ?: return
+        val lp = homeBarParams ?: return
+        homeBarExpanded = expanded
+        lp.height = if (expanded) homeBarExpandedWinH else homeBarCollapsedWinH
+        runCatching { windowManager.updateViewLayout(v, lp) }
     }
 
     private fun updateVolumeTouchability(touchable: Boolean) {
