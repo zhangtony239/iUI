@@ -62,15 +62,15 @@ class VolumeHudStateMachine(
         // Exact 3D (CX, Z=scale) trajectory fitted from 120fps wide_retract_20261231_140952.mp4:
         // - Locked aspect ratio (H/W ≈ 3.057) and fixed centerY
         // - Hidden pose behind left bezel: Z=0.42, CX ≈ -(wideW * 0.42 * 0.5 + 2dp) (R ≈ -2dp)
-        // - Clockwise 3D loop (X leads Z on BOTH enter and retract, no alpha fade):
-        //   * Enter:   CX exp τ=105ms (RMSE=2.79px), Z exp τ=145ms (RMSE=0.0111)
-        //   * Retract: CX ease-out 1-(1-p)^1.2 (RMSE=1.24px), Z ease-in p^1.8 (RMSE=0.0082) over 140ms
+        // - Enter: CX exp τ=105ms (RMSE=2.79px), Z exp τ=145ms (RMSE=0.0111), no alpha fade
+        // - Retract: exact spatial inverse ("原路返回") of the Enter (CX, Z) curve over 160ms
+        //   via 1 - uX = (1 - uZ)^(TAU_WIDE_Z_IN / TAU_WIDE_CX_IN), with uZ eased by 1 - p^1.5.
         private const val WIDE_HIDDEN_SCALE = 0.42f
         private const val TAU_WIDE_CX_IN = 0.105f
         private const val TAU_WIDE_Z_IN = 0.145f
-        private const val WIDE_RETRACT_DURATION_S = 0.140f
-        private const val WIDE_RETRACT_CX_POWER = 1.2f
-        private const val WIDE_RETRACT_Z_POWER = 1.8f
+        private const val WIDE_RETRACT_DURATION_S = 0.160f
+        private const val WIDE_RETRACT_Z_POWER = 1.5f
+        private const val WIDE_CX_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CX_IN
 
         private const val SETTLE_EPS = 0.0015f
     }
@@ -406,10 +406,14 @@ class VolumeHudStateMachine(
         if (isWideRetracting) {
             wideRetractProgress = (wideRetractProgress + dt / WIDE_RETRACT_DURATION_S).coerceAtMost(1f)
             val p = wideRetractProgress
-            val cxEase = 1f - Math.pow((1f - p).toDouble(), WIDE_RETRACT_CX_POWER.toDouble()).toFloat()
-            val zEase = Math.pow(p.toDouble(), WIDE_RETRACT_Z_POWER.toDouble()).toFloat()
-            wideAnimCX = wideRetractStartCX + (hiddenWideCenterX - wideRetractStartCX) * cxEase
-            wideAnimZ = wideRetractStartZ + (WIDE_HIDDEN_SCALE - wideRetractStartZ) * zEase
+            val zRange = (1f - WIDE_HIDDEN_SCALE).coerceAtLeast(0.01f)
+            val startUZ = ((wideRetractStartZ - WIDE_HIDDEN_SCALE) / zRange).coerceIn(0f, 1f)
+            val startUX = (1f - Math.pow((1f - startUZ).toDouble(), WIDE_CX_Z_EXP.toDouble()).toFloat())
+                .coerceAtLeast(0.001f)
+            val uZ = startUZ * (1f - Math.pow(p.toDouble(), WIDE_RETRACT_Z_POWER.toDouble()).toFloat())
+            val uX = 1f - Math.pow((1f - uZ).toDouble(), WIDE_CX_Z_EXP.toDouble()).toFloat()
+            wideAnimZ = WIDE_HIDDEN_SCALE + zRange * uZ
+            wideAnimCX = hiddenWideCenterX + (wideRetractStartCX - hiddenWideCenterX) * (uX / startUX)
             baseCurW = wideWidthPx * wideAnimZ
             baseCurH = baseHeightPxValue * wideAnimZ
             baseCurLeft = wideAnimCX - baseCurW * 0.5f
