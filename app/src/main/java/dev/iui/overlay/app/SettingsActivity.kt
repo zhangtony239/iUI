@@ -171,9 +171,9 @@ class SettingsActivity : Activity() {
             .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
             .build()
         val ok = if (isBoundary) {
-            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 68, frequency = 62)
+            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 95, frequency = 68)
         } else {
-            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 38, frequency = 72)
+            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 64, frequency = 78)
         }
         if (ok) return
         val effect = if (isBoundary) {

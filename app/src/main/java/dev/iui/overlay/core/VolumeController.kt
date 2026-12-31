@@ -76,6 +76,7 @@ class VolumeController(
     private var lastScrubbedNotch: Int = -1
     private var lastStepHapticAt: Long = 0L
     private var holdStepCounter: Int = 0
+    private var nextRepeatDeadlineMs: Long = 0L
 
     private val repeatRunnable = object : Runnable {
         override fun run() {
@@ -89,7 +90,15 @@ class VolumeController(
                 listener.onVolumeHoldStarted(isUp)
             }
             performStep(isUp = isUp, isHoldRepeat = true)
-            handler.postDelayed(this, REPEAT_INTERVAL_MS)
+            // Deadline-based scheduling absorbs AudioManager.setStreamVolume IPC latency
+            // so total 0 <-> 100% sweep locks right onto real iOS ~630ms (~88ms per tick).
+            val now = android.os.SystemClock.elapsedRealtime()
+            nextRepeatDeadlineMs += REPEAT_INTERVAL_MS
+            val delay = (nextRepeatDeadlineMs - now).coerceAtLeast(12L)
+            if (delay == 12L) {
+                nextRepeatDeadlineMs = now + 12L
+            }
+            handler.postDelayed(this, delay)
         }
     }
 
@@ -127,6 +136,7 @@ class VolumeController(
                 holdStepCounter = 0
 
                 performStep(isUp = isUp, isHoldRepeat = false)
+                nextRepeatDeadlineMs = android.os.SystemClock.elapsedRealtime() + INITIAL_HOLD_DELAY_MS
                 handler.postDelayed(repeatRunnable, INITIAL_HOLD_DELAY_MS)
                 return true
             }
@@ -147,6 +157,7 @@ class VolumeController(
                     if (otherCode != KeyEvent.KEYCODE_UNKNOWN) {
                         activeKeyCode = otherCode
                         holdStartedDispatched = true
+                        nextRepeatDeadlineMs = android.os.SystemClock.elapsedRealtime() + REPEAT_INTERVAL_MS
                         handler.postDelayed(repeatRunnable, REPEAT_INTERVAL_MS)
                     }
                 }
@@ -307,9 +318,9 @@ class VolumeController(
             // Tier 0: Xiaomi/HyperOS RichTap DynamicEffect transient peak (active-braked FIFO ROM —
             // exact same crisp tactile unit used by `dev.idroid.panel`, NOT flat direct_play!)
             val richTapOk = when {
-                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 68, frequency = 62)
-                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 52, frequency = 68)
-                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 38, frequency = 72)
+                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 95, frequency = 68)
+                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 78, frequency = 74)
+                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 64, frequency = 78)
             }
             if (richTapOk) return
 
