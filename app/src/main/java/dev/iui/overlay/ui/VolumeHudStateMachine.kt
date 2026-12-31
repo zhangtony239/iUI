@@ -584,8 +584,8 @@ class VolumeHudStateMachine(
             outOY = (curTop + curBot) * 0.5f
 
             val thinMix = absS.coerceIn(0f, 1f)
-            // Full symmetric squeeze directly down to exact measured 0.0111*W core!
-            // Left edge stays pinned at baseCurLeft (= liveMaskDepthPx + narrowGapPx in NARROW mode).
+            // Symmetric squeeze down to the measured 0.0111*W core around the narrow pill's
+            // vertical centerline (matches iOS: cX stays locked while left & right edges pinch in).
             outW = outW + (overshootWidthPx - outW) * thinMix
         }
 
@@ -611,9 +611,9 @@ class VolumeHudStateMachine(
             outW *= (1f - 0.068f * absDS)
         }
 
-        // In DRAGGING mode anchor centerX so symmetric squash stays dead-center;
-        // otherwise anchor left edge so narrow bar keeps constant gap from the black mask.
-        val outCX = if (mode == Mode.DRAGGING) {
+        // Anchor centerX in DRAGGING, NARROW, and narrow-retract states so thinning/overshoot
+        // squeezes symmetrically around the capsule's vertical centerline (verified 0.0px drift on iOS).
+        val outCX = if (mode == Mode.DRAGGING || mode == Mode.NARROW || isNarrowRetracting) {
             baseCurLeft + baseCurW * 0.5f
         } else {
             baseCurLeft + outW * 0.5f
@@ -647,10 +647,10 @@ class VolumeHudStateMachine(
         }
     }
 
-    private fun currentBaseLeftPx(): Float {
+    private fun currentBaseLeftPx(targetWidthPx: Float = baseTargetW): Float {
         return when (mode) {
             Mode.WIDE -> maxOf(wideLeftPx, liveMaskDepthPx + narrowGapPx)
-            Mode.NARROW -> liveMaskDepthPx + narrowGapPx
+            Mode.NARROW -> liveMaskDepthPx + narrowGapPx + ((narrowWidthPx - targetWidthPx) * 0.5f).coerceAtLeast(0f)
             Mode.DRAGGING -> dragCenterX - dragWidthPx * 0.5f
             Mode.HIDDEN -> hiddenLeftPx
         }
@@ -659,8 +659,6 @@ class VolumeHudStateMachine(
     private fun applyTargets(isUp: Boolean, isPressed: Boolean, hitBoundary: Boolean) {
         val baseW = currentBaseWidthPx(pressed = isPressed)
         val baseH = baseHeightPxValue
-
-        baseTargetLeft = currentBaseLeftPx()
 
         if (hitBoundary) {
             val dir = if (isUp) 1f else -1f
@@ -686,6 +684,7 @@ class VolumeHudStateMachine(
                 baseTargetW = baseW
                 baseTargetH = baseH
             }
+            baseTargetLeft = currentBaseLeftPx(baseTargetW)
             return
         }
 
@@ -705,6 +704,7 @@ class VolumeHudStateMachine(
             baseTargetW = baseW
             baseTargetH = baseH
         }
+        baseTargetLeft = currentBaseLeftPx(baseTargetW)
     }
 
     private fun scheduleAutoHide() {
