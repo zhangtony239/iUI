@@ -40,8 +40,11 @@ class VolumeController(
     private val audioManager: AudioManager =
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    private val vibratorManager: VibratorManager? =
+        context.getSystemService(VibratorManager::class.java)
+
     private val vibrator: Vibrator? =
-        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        vibratorManager?.defaultVibrator
 
     private val hardwareVibrationAttrs: VibrationAttributes =
         VibrationAttributes.Builder()
@@ -301,6 +304,15 @@ class VolumeController(
         val attrs = if (useTouchUsage) touchVibrationAttrs else hardwareVibrationAttrs
 
         if (vib != null && vib.hasVibrator()) {
+            // Tier 0: Xiaomi/HyperOS RichTap DynamicEffect transient peak (active-braked FIFO ROM —
+            // exact same crisp tactile unit used by `dev.idroid.panel`, NOT flat direct_play!)
+            val richTapOk = when {
+                isBoundary -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 68, frequency = 62)
+                useTouchUsage -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 52, frequency = 68)
+                else -> RichTapHapticPlayer.playTransient(vibratorManager, vib, attrs, intensity = 38, frequency = 72)
+            }
+            if (richTapOk) return
+
             // Tier 1: Hardware primitives (used on Pixel / devices exposing primitive compositions)
             val primitiveId = if (isBoundary) {
                 VibrationEffect.Composition.PRIMITIVE_CLICK

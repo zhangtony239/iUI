@@ -18,6 +18,7 @@ import dev.iui.overlay.BuildConfig
 import dev.iui.overlay.R
 import dev.iui.overlay.core.IUIAccessibilityService
 import dev.iui.overlay.core.PermissionsHelper
+import dev.iui.overlay.core.RichTapHapticPlayer
 import java.util.Locale
 
 /**
@@ -115,11 +116,11 @@ class SettingsActivity : Activity() {
             PermissionsHelper.openAccessibilitySettings(this)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试常规步进 tick（2ms / 32）", accent) {
+        actionsCard.addView(buildActionLink("测试常规步进 tick（RichTap 瞬态 / 兜底 2ms）", accent) {
             runHapticDiagnostic(isBoundary = false)
         })
         actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试到达边界 tick（5ms / 75）", accent) {
+        actionsCard.addView(buildActionLink("测试到达边界 tick（RichTap 瞬态 / 兜底 5ms）", accent) {
             runHapticDiagnostic(isBoundary = true)
         })
         container.addView(actionsCard)
@@ -150,22 +151,31 @@ class SettingsActivity : Activity() {
         val hasAmp = vib?.hasAmplitudeControl() == true
         val hasTickPrim = vib?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
 
+        val hasRichTap = RichTapHapticPlayer.isAvailable()
+
         statusTextView?.text = buildString {
             appendLine("悬浮窗权限：${if (overlayOk) "已授权" else "未授权"}")
             appendLine("无障碍服务：${if (a11yOk) "已开启" else "未开启"}（运行中：${if (running) "是" else "否"}）")
             appendLine("当前前台包：$pkg")
             appendLine("iDroid 静默：${if (silenced) "静默中" else "接管中"}")
             appendLine("小白条反色：$barStyle（亮度 $lum）")
-            append("马达能力：vib=$hasVib amp=$hasAmp primTick=$hasTickPrim")
+            append("马达能力：vib=$hasVib amp=$hasAmp primTick=$hasTickPrim richTap=$hasRichTap")
         }
     }
 
     private fun runHapticDiagnostic(isBoundary: Boolean) {
-        val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+        val vm = getSystemService(VibratorManager::class.java) ?: return
+        val vib = vm.defaultVibrator
         if (!vib.hasVibrator()) return
         val attrs = VibrationAttributes.Builder()
             .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
             .build()
+        val ok = if (isBoundary) {
+            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 68, frequency = 62)
+        } else {
+            RichTapHapticPlayer.playTransient(vm, vib, attrs, intensity = 38, frequency = 72)
+        }
+        if (ok) return
         val effect = if (isBoundary) {
             VibrationEffect.createOneShot(5L, 75)
         } else {
