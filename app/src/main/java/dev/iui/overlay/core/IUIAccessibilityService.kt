@@ -137,6 +137,10 @@ class IUIAccessibilityService : AccessibilityService() {
                     overlayManager.onVolumeKeyReleased(isUp)
                 }
 
+                override fun onPhysicalKeyStateChanged(isUpDown: Boolean, isDownDown: Boolean) {
+                    overlayManager.onPhysicalVolumeKeysChanged(isUpDown, isDownDown)
+                }
+
                 override fun onVolumeScrubbed(normalizedVolume: Float, hitBoundary: Boolean) {
                     overlayManager.onVolumeScrubbed(normalizedVolume, hitBoundary)
                 }

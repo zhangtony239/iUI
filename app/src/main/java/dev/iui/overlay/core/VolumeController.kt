@@ -23,6 +23,7 @@ class VolumeController(
         fun onVolumeStep(isUp: Boolean, normalizedVolume: Float, isHoldRepeat: Boolean, hitBoundary: Boolean)
         fun onVolumeHoldStarted(isUp: Boolean)
         fun onVolumeKeyReleased(isUp: Boolean)
+        fun onPhysicalKeyStateChanged(isUpDown: Boolean, isDownDown: Boolean)
         fun onVolumeScrubbed(normalizedVolume: Float, hitBoundary: Boolean)
     }
 
@@ -66,6 +67,8 @@ class VolumeController(
 
     private var activeKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
     private var holdStartedDispatched: Boolean = false
+    private var isUpKeyPressed: Boolean = false
+    private var isDownKeyPressed: Boolean = false
     private var lastScrubbedIndex: Int = -1
     private var lastScrubbedNotch: Int = -1
     private var lastStepHapticAt: Long = 0L
@@ -109,7 +112,13 @@ class VolumeController(
                     // Self-managed repeat loop drives uniform tick cadence
                     return true
                 }
-                cancelPendingHold()
+                val wasAlreadyDown = if (isUp) isUpKeyPressed else isDownKeyPressed
+                if (isUp) isUpKeyPressed = true else isDownKeyPressed = true
+                if (!wasAlreadyDown) {
+                    listener.onPhysicalKeyStateChanged(isUpKeyPressed, isDownKeyPressed)
+                }
+
+                cancelPendingHoldLoopOnly()
                 activeKeyCode = keyCode
                 holdStartedDispatched = false
                 holdStepCounter = 0
@@ -120,9 +129,23 @@ class VolumeController(
             }
 
             KeyEvent.ACTION_UP -> {
+                if (isUp) isUpKeyPressed = false else isDownKeyPressed = false
+                listener.onPhysicalKeyStateChanged(isUpKeyPressed, isDownKeyPressed)
+
                 if (activeKeyCode == keyCode || event.isCanceled) {
-                    cancelPendingHold()
+                    cancelPendingHoldLoopOnly()
                     listener.onVolumeKeyReleased(isUp)
+                    // If the opposite volume button is still physically held, keep it active
+                    val otherCode = when {
+                        isUpKeyPressed -> KeyEvent.KEYCODE_VOLUME_UP
+                        isDownKeyPressed -> KeyEvent.KEYCODE_VOLUME_DOWN
+                        else -> KeyEvent.KEYCODE_UNKNOWN
+                    }
+                    if (otherCode != KeyEvent.KEYCODE_UNKNOWN) {
+                        activeKeyCode = otherCode
+                        holdStartedDispatched = true
+                        handler.postDelayed(repeatRunnable, REPEAT_INTERVAL_MS)
+                    }
                 }
                 return true
             }
@@ -160,21 +183,29 @@ class VolumeController(
 
     fun cancelAndRelease() {
         val code = activeKeyCode
-        cancelPendingHold()
+        val hadAny = isUpKeyPressed || isDownKeyPressed
+        isUpKeyPressed = false
+        isDownKeyPressed = false
+        cancelPendingHoldLoopOnly()
+        if (hadAny) {
+            listener.onPhysicalKeyStateChanged(false, false)
+        }
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
             listener.onVolumeKeyReleased(code == KeyEvent.KEYCODE_VOLUME_UP)
         }
     }
 
     fun destroy() {
-        cancelPendingHold()
+        isUpKeyPressed = false
+        isDownKeyPressed = false
+        cancelPendingHoldLoopOnly()
     }
 
     fun playHomeTick() {
         playTickHaptic(isBoundary = false, useTouchUsage = true)
     }
 
-    private fun cancelPendingHold() {
+    private fun cancelPendingHoldLoopOnly() {
         handler.removeCallbacks(repeatRunnable)
         activeKeyCode = KeyEvent.KEYCODE_UNKNOWN
         holdStartedDispatched = false

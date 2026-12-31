@@ -41,6 +41,8 @@ class OverlayManager(
     private fun density(): Float = service.resources.displayMetrics.density
     private fun dp(v: Float): Int = (v * density()).toInt()
 
+    private var maskMaxDepthPx = 0f
+
     fun attach() {
         if (attached) return
         val bounds = windowManager.maximumWindowMetrics.bounds
@@ -93,6 +95,7 @@ class OverlayManager(
         val baseH = (screenH * 0.155f).coerceIn(dp(126f).toFloat(), dp(164f).toFloat())
 
         val maskMaxDepth = (screenW * 0.0134f).coerceIn(dp(4.2f).toFloat(), dp(6.8f).toFloat())
+        maskMaxDepthPx = maskMaxDepth
         val maskHalfHeight = screenH * 0.0633f
         val maskOffsetUpY = -screenH * 0.051f
         val maskOffsetDownY = screenH * 0.051f
@@ -142,10 +145,9 @@ class OverlayManager(
             dragCenterX = dragCenterX,
             screenHeightPx = screenH.toFloat(),
             maskMaxDepthPx = maskMaxDepth,
-            onMaskTargetsChanged = { depthUpPx, depthDownPx ->
-                if (!silenced && screenInteractive) {
-                    mask.setButtonTargets(depthUpPx, depthDownPx)
-                }
+            onMaskTargetsChanged = { _, _ ->
+                // Black bezel masks are now driven directly by independent physical key states
+                // via OverlayManager.onPhysicalVolumeKeysChanged() so both can recess together!
             },
             onTouchabilityChanged = { touchable ->
                 updateVolumeTouchability(touchable)
@@ -240,6 +242,16 @@ class OverlayManager(
 
     fun onVolumeKeyReleased(isUp: Boolean) {
         volumeView?.stateMachine?.onKeyReleased(isUp)
+    }
+
+    fun onPhysicalVolumeKeysChanged(isUpDown: Boolean, isDownDown: Boolean) {
+        if (!attached || silenced || !screenInteractive) {
+            maskView?.setButtonTargets(0f, 0f)
+            return
+        }
+        val upTarget = if (isUpDown) maskMaxDepthPx else 0f
+        val downTarget = if (isDownDown) maskMaxDepthPx else 0f
+        maskView?.setButtonTargets(upTarget, downTarget)
     }
 
     fun onVolumeScrubbed(normalizedVolume: Float, hitBoundary: Boolean) {
