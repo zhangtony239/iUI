@@ -98,6 +98,7 @@ class LandscapeVolumeHudOverlayView(
     private var isDragging = false
     private var dragStartX = 0f
     private var dragStartRatio = 0f
+    private var darkBackground = false
 
     private val longPressRunnable = Runnable {
         if (!longPressPending || stateMachine.mode == LandscapeVolumeHudStateMachine.Mode.HIDDEN) {
@@ -133,6 +134,14 @@ class LandscapeVolumeHudOverlayView(
         isClickable = false
         isFocusable = false
         setWillNotDraw(false)
+    }
+
+    fun setDarkBackground(isDark: Boolean) {
+        if (darkBackground == isDark) return
+        darkBackground = isDark
+        if (stateMachine.alpha.value > 0.003f) {
+            invalidate()
+        }
     }
 
     fun hideImmediately() {
@@ -254,6 +263,7 @@ class LandscapeVolumeHudOverlayView(
         shader.setFloatUniform("uScale", (density / 2.75f).coerceIn(0.75f, 1.5f))
         shader.setFloatUniform("uBlurActive", if (blurActive) 1f else 0f)
         shader.setFloatUniform("uHorizontal", 1f)
+        shader.setFloatUniform("uDarkMode", if (darkBackground) 1f else 0f)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 

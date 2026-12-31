@@ -379,6 +379,9 @@ class OverlayManager(
         detach()
         attach()
         homeBarView?.snapLightBackground(lastLightBg)
+        maskView?.setDarkBackground(!lastLightBg)
+        volumeView?.setDarkBackground(!lastLightBg)
+        landscapeVolumeView?.setDarkBackground(!lastLightBg)
         if (silenced || !screenInteractive) {
             hideAllImmediately()
         } else {
@@ -403,7 +406,11 @@ class OverlayManager(
 
     fun setHomeBarLightBackground(isLightBg: Boolean) {
         lastLightBg = isLightBg
+        val isDarkBg = !isLightBg
         homeBarView?.setLightBackground(isLightBg)
+        maskView?.setDarkBackground(isDarkBg)
+        volumeView?.setDarkBackground(isDarkBg)
+        landscapeVolumeView?.setDarkBackground(isDarkBg)
     }
 
     fun onVolumeStep(

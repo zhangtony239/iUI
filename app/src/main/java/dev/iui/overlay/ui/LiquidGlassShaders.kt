@@ -29,6 +29,7 @@ object LiquidGlassShaders {
         uniform float uScale;
         uniform float uBlurActive;
         uniform float uHorizontal;
+        uniform float uDarkMode;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
@@ -63,11 +64,15 @@ object LiquidGlassShaders {
             float fillPx = coordFromStart - fillHeight * fullLen;
             float fillEdge = 1.0 - smoothstep(-0.65, 0.65, fillPx);
 
-            // Clean neutral smoked glass track layered over system BackgroundBlurDrawable
-            // (slightly lighter tint when native blur is active so real background colors breathe through)
+            // Clean neutral smoked glass track layered over system BackgroundBlurDrawable.
+            // Light mode keeps the measured smoked tint; dark mode removes extra track darkening
+            // when native system blur is active so the blurred backdrop reads directly.
             float blurOn = clamp(uBlurActive, 0.0, 1.0);
+            float darkOn = clamp(uDarkMode, 0.0, 1.0);
             float3 trackRgb = mix(float3(0.14, 0.14, 0.155), float3(0.10, 0.10, 0.115), blurOn);
-            float trackAlpha = mix(0.49, 0.44, blurOn);
+            float lightTrackAlpha = mix(0.49, 0.44, blurOn);
+            float darkTrackAlpha = mix(0.49, 0.0, blurOn);
+            float trackAlpha = mix(lightTrackAlpha, darkTrackAlpha, darkOn);
 
             // Crisp milky-white translucent liquid fill (subtle blurred hue bleed-through when active)
             float3 fillRgb = float3(0.99, 0.995, 1.0);
@@ -203,6 +208,8 @@ object LiquidGlassShaders {
         uniform float uHalfHeight;
         uniform float uDepthUp;
         uniform float uDepthDown;
+        uniform float uStrokeAlpha;
+        uniform float uScale;
 
         float appleBezelProfile(float y, float centerY, float halfH) {
             float u = abs(y - centerY) / max(halfH, 1.0);
@@ -218,12 +225,51 @@ object LiquidGlassShaders {
             return clamp((raw - edge) / (1.0 - edge), 0.0, 1.0);
         }
 
+        float appleBezelProfileSlope(float y, float centerY, float halfH) {
+            float h = max(halfH, 1.0);
+            float dy = y - centerY;
+            float u = abs(dy) / h;
+            if (u >= 1.0) return 0.0;
+            float s = u / 0.73;
+            float s2 = s * s;
+            float s4 = s2 * s2;
+            float s5 = s4 * s;
+            float e = 1.0 / 0.73;
+            float e2 = e * e;
+            float edge = exp(-(e2 * e2 * e));
+            float dfdu = (-5.0 * s4 / 0.73) * exp(-s5) / (1.0 - edge);
+            float sgn = (dy >= 0.0) ? 1.0 : -1.0;
+            return dfdu * (sgn / h);
+        }
+
         half4 main(float2 fragCoord) {
+            float sc = max(uScale, 0.5);
             float pUp = appleBezelProfile(fragCoord.y, uCenterUpY, uHalfHeight);
             float pDown = appleBezelProfile(fragCoord.y, uCenterDownY, uHalfHeight);
-            float edgeX = max(uDepthUp * pUp, uDepthDown * pDown);
-            float solid = 1.0 - smoothstep(edgeX - 0.65, edgeX + 0.65, fragCoord.x);
-            return half4(0.0, 0.0, 0.0, clamp(solid, 0.0, 1.0));
+            float xUp = uDepthUp * pUp;
+            float xDown = uDepthDown * pDown;
+            bool useUp = xUp >= xDown;
+            float edgeX = useUp ? xUp : xDown;
+            float activeP = useUp ? pUp : pDown;
+            float slope = useUp
+                ? uDepthUp * appleBezelProfileSlope(fragCoord.y, uCenterUpY, uHalfHeight)
+                : uDepthDown * appleBezelProfileSlope(fragCoord.y, uCenterDownY, uHalfHeight);
+
+            float solid = clamp(1.0 - smoothstep(edgeX - 0.65, edgeX + 0.65, fragCoord.x), 0.0, 1.0);
+
+            // Dark-mode subtle white rim calibrated from real iOS capture (`black_mask_darkmode`):
+            // - Peak ~32/255 (~12.6% pure white alpha) so it vanishes unobtrusively on brighter content
+            // - FWHM ~4.07px @ 1080p, seated mostly outer (L50 ≈ -1.18px, R50 ≈ +2.90px)
+            // - Uses approximate perpendicular distance and fades cleanly toward tips & retracted state
+            float dn = (fragCoord.x - edgeX) / sqrt(1.0 + slope * slope);
+            float band = smoothstep(-1.9 * sc, -0.55 * sc, dn) * (1.0 - smoothstep(1.6 * sc, 4.3 * sc, dn));
+            float tipFade = mix(0.32, 1.0, smoothstep(0.08, 0.55, activeP));
+            float revealFade = smoothstep(0.15 * sc, 1.4 * sc, edgeX);
+            float strokeA = clamp(band * tipFade * revealFade * clamp(uStrokeAlpha, 0.0, 1.0) * 0.126, 0.0, 1.0);
+
+            // Composite pure white (1,1,1,strokeA) over solid black (0,0,0,solid) in premultiplied alpha
+            float outA = clamp(strokeA + solid * (1.0 - strokeA), 0.0, 1.0);
+            return half4(strokeA, strokeA, strokeA, outA);
         }
     """
 }

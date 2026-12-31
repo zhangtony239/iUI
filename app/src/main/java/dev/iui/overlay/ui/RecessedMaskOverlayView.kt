@@ -32,6 +32,8 @@ class RecessedMaskOverlayView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.shader = this@RecessedMaskOverlayView.shader
     }
+    private val scale = (resources.displayMetrics.density / 2.75f).coerceIn(0.75f, 1.5f)
+    private var darkBackground = false
 
     private val choreographer = Choreographer.getInstance()
     private var loopRunning = false
@@ -44,6 +46,14 @@ class RecessedMaskOverlayView(
         isClickable = false
         isFocusable = false
         setWillNotDraw(false)
+    }
+
+    fun setDarkBackground(isDark: Boolean) {
+        if (darkBackground == isDark) return
+        darkBackground = isDark
+        if (depthUp.value > 0.05f || depthDown.value > 0.05f) {
+            invalidate()
+        }
     }
 
     fun setButtonTargets(targetDepthUpPx: Float, targetDepthDownPx: Float) {
@@ -133,6 +143,8 @@ class RecessedMaskOverlayView(
         shader.setFloatUniform("uHalfHeight", maskHalfHeightPx)
         shader.setFloatUniform("uDepthUp", dUp.coerceAtLeast(0f))
         shader.setFloatUniform("uDepthDown", dDown.coerceAtLeast(0f))
+        shader.setFloatUniform("uStrokeAlpha", if (darkBackground) 1f else 0f)
+        shader.setFloatUniform("uScale", scale)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }
