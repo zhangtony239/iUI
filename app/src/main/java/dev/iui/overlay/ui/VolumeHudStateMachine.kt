@@ -213,7 +213,7 @@ class VolumeHudStateMachine(
 
         if (mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
             baseTargetW = currentBaseWidthPx(pressed = false)
-            baseTargetCX = currentBaseCenterX()
+            baseTargetLeft = currentBaseLeftPx()
             baseTargetH = baseHeightPxValue
             scheduleAutoHide()
             onWakeLoop()
