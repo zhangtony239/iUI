@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" width="96" height="96" alt="iUI logo" />
+
 # iUI
 
 **Liquid Glass UI overlay for Android**

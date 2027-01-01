@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="18 18 72 72">
+  <rect x="18" y="18" width="72" height="72" rx="16" ry="16" fill="#1C1C1E" />
+  <!-- Volume capsule track -->
+  <path fill="#FFFFFF" fill-opacity="0.278" d="M46.8,39.6 A7.2,7.2 0 0 1 61.2,39.6 L61.2,59.76 A7.2,7.2 0 0 1 46.8,59.76 Z" />
+  <!-- Volume capsule fill -->
+  <path fill="#FFFFFF" fill-opacity="0.941" d="M46.8,55.44 A7.2,7.2 0 0 1 61.2,55.44 L61.2,59.76 A7.2,7.2 0 0 1 46.8,59.76 Z" />
+  <!-- Bottom home indicator bar -->
+  <path fill="#FFFFFF" fill-opacity="0.922" d="M38.88,75.6 L69.12,75.6 A2.16,2.16 0 0 1 69.12,79.92 L38.88,79.92 A2.16,2.16 0 0 1 38.88,75.6 Z" />
+</svg>

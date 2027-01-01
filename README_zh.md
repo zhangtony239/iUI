@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" width="96" height="96" alt="iUI logo" />
+
 # iUI
 
 **适用于 Android 的 Liquid Glass UI 叠加层**
