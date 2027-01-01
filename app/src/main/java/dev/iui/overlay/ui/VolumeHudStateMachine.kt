@@ -82,18 +82,20 @@ class VolumeHudStateMachine(
         private const val WIDE_RETRACT_Z_POWER = 1.5f
         private const val WIDE_CX_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CX_IN
 
-        // Decoupled rate-buffered fill pipeline fitted from 120fps 0to100_20261231_082146.mp4:
-        // Hardware steps feed `hardwareFillTarget`; `virtualFillTarget` glides toward it at a
-        // steady capped rate (1.48/s ≈ 676ms full sweep), absorbing any Binder/key jitter or rapid
-        // target changes; the exact critically damped spring (ω=24 rad/s, k=576, ζ=1.0) tracks
-        // `virtualFillTarget` with silky ~130ms soft-landing (RMSE = 0.00303).
-        private const val MAX_FILL_RATE = 1.48f
-        private const val FILL_SPRING_K = 576f
+        // Decoupled rate-buffered fill pipeline fitted from 120fps 0to100_20261231_093326.mp4
+        // (hold cruise 1.522/s, t(0.835->1.00)=124ms) & 082146.mp4:
+        // Hardware steps feed `hardwareFillTarget`; `virtualFillTarget` glides toward it at
+        // 1.50/s (just below 16/40ms = 1.5625/s so the buffer stays full under Binder jitter);
+        // exact critically damped spring ω=34 rad/s (k=1156, ζ=1.0, lag=59ms) tracks it crisply.
+        private const val MAX_FILL_RATE = 1.50f
+        private const val FILL_SPRING_K = 1156f
         private const val FILL_SPRING_ZETA = 1.0f
 
-        // Wait for the visual white meniscus to actually reach 0%/100% before triggering
-        // boundary thinning/stretch or wide "咕咚" swell (prevents mid-air early thinning).
-        private const val VISUAL_WALL_EPS = 0.012f
+        // Derivative-compensated visual wall detection: triggers right as the meniscus enters
+        // the top/bottom cap while velocity is still live (x≈0.978, v≈0.56/s) instead of waiting
+        // through the slow final 0.2/s spring tail (prevents both early thinning & sluggish lag).
+        private const val VISUAL_WALL_EPS = 0.025f
+        private const val VISUAL_WALL_LEAD_S = 0.032f
 
         private const val SETTLE_EPS = 0.0015f
     }
@@ -698,7 +700,12 @@ class VolumeHudStateMachine(
     }
 
     private fun isVisuallyAtWall(isUp: Boolean): Boolean {
-        return if (isUp) fill.value >= 1f - VISUAL_WALL_EPS else fill.value <= VISUAL_WALL_EPS
+        val predicted = fill.value + fill.velocity * VISUAL_WALL_LEAD_S
+        return if (isUp) {
+            fill.value >= 1f - VISUAL_WALL_EPS || predicted >= 1f
+        } else {
+            fill.value <= VISUAL_WALL_EPS || predicted <= 0f
+        }
     }
 
     private fun currentBaseWidthPx(pressed: Boolean): Float {

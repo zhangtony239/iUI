@@ -64,17 +64,16 @@ class LandscapeVolumeHudStateMachine(
         private const val WIDE_RETRACT_Z_POWER = 1.5f
         private const val WIDE_CY_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CY_IN
 
-        // Decoupled rate-buffered fill pipeline fitted from 120fps 0to100_20261231_082146.mp4:
-        // Hardware steps feed `hardwareFillTarget`; `virtualFillTarget` glides toward it at a
-        // steady capped rate (1.48/s), absorbing any Binder/key jitter; the exact critically damped
-        // spring (ω=24 rad/s, k=576, ζ=1.0) tracks `virtualFillTarget` with silky ~130ms cushion.
-        private const val MAX_FILL_RATE = 1.48f
-        private const val FILL_SPRING_K = 576f
+        // Decoupled rate-buffered fill pipeline fitted from 120fps 0to100_20261231_093326.mp4
+        // (hold cruise 1.522/s, t(0.835->1.00)=124ms) & 082146.mp4:
+        // exact critically damped spring ω=34 rad/s (k=1156, ζ=1.0, lag=59ms).
+        private const val MAX_FILL_RATE = 1.50f
+        private const val FILL_SPRING_K = 1156f
         private const val FILL_SPRING_ZETA = 1.0f
 
-        // Wait for the visual white meniscus to actually reach 0%/100% before triggering
-        // boundary thinning/stretch or wide "咕咚" swell (prevents mid-air early thinning).
-        private const val VISUAL_WALL_EPS = 0.012f
+        // Derivative-compensated visual wall detection (prevents early thinning & sluggish tail).
+        private const val VISUAL_WALL_EPS = 0.025f
+        private const val VISUAL_WALL_LEAD_S = 0.032f
 
         private const val SETTLE_EPS = 0.0015f
     }
@@ -612,7 +611,12 @@ class LandscapeVolumeHudStateMachine(
     }
 
     private fun isVisuallyAtWall(isUp: Boolean): Boolean {
-        return if (isUp) fill.value >= 1f - VISUAL_WALL_EPS else fill.value <= VISUAL_WALL_EPS
+        val predicted = fill.value + fill.velocity * VISUAL_WALL_LEAD_S
+        return if (isUp) {
+            fill.value >= 1f - VISUAL_WALL_EPS || predicted >= 1f
+        } else {
+            fill.value <= VISUAL_WALL_EPS || predicted <= 0f
+        }
     }
 
     private fun currentBaseLengthPx(): Float {
