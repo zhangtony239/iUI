@@ -91,6 +91,10 @@ class VolumeHudStateMachine(
         private const val FILL_SPRING_K = 576f
         private const val FILL_SPRING_ZETA = 1.0f
 
+        // Wait for the visual white meniscus to actually reach 0%/100% before triggering
+        // boundary thinning/stretch or wide "咕咚" swell (prevents mid-air early thinning).
+        private const val VISUAL_WALL_EPS = 0.012f
+
         private const val SETTLE_EPS = 0.0015f
     }
 
@@ -130,6 +134,7 @@ class VolumeHudStateMachine(
     private var isHolding: Boolean = false
     private var holdingIsUp: Boolean = false
     private var hitBoundaryNow: Boolean = false
+    private var pendingVisualWall: Boolean = false
 
     // Direct zero-lag animated base state (exposed as SpringValue-compatible holders)
     val widthPx = SpringValue(wideWidthPx, stiffness = 420f, dampingRatio = 0.90f)
@@ -266,13 +271,16 @@ class VolumeHudStateMachine(
             alpha.target = 1f
         }
 
+        holdingIsUp = isUp
         hitBoundaryNow = hitBoundary
         highlight.target = if (isHoldRepeat) 0.48f else 0.78f
         if (!isHoldRepeat) {
             highlight.impulse(if (isUp) 1.3f else 0.85f)
         }
 
-        applyTargets(isUp = isUp, isPressed = isHoldRepeat, hitBoundary = hitBoundary)
+        val visualWall = hitBoundary && isVisuallyAtWall(isUp)
+        pendingVisualWall = hitBoundary && !visualWall
+        applyTargets(isUp = isUp, isPressed = isHoldRepeat, hitBoundary = visualWall)
 
         scheduleAutoHide()
         onWakeLoop()
@@ -290,7 +298,9 @@ class VolumeHudStateMachine(
         if (mode != Mode.DRAGGING) {
             mode = Mode.NARROW
         }
-        applyTargets(isUp = isUp, isPressed = true, hitBoundary = hitBoundaryNow)
+        val visualWall = hitBoundaryNow && isVisuallyAtWall(isUp)
+        pendingVisualWall = hitBoundaryNow && !visualWall
+        applyTargets(isUp = isUp, isPressed = true, hitBoundary = visualWall)
         scheduleAutoHide()
         onWakeLoop()
     }
@@ -298,6 +308,7 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
+        pendingVisualWall = false
         onMaskTargetsChanged(0f, 0f)
         highlight.target = 0f
 
@@ -316,6 +327,7 @@ class VolumeHudStateMachine(
     fun onDragStart(initialVolume: Float? = null) {
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
+        pendingVisualWall = false
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -378,6 +390,7 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
+        pendingVisualWall = false
         isWideEntering = false
         mode = Mode.HIDDEN
         highlight.target = 0f
@@ -423,6 +436,7 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
+        pendingVisualWall = false
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -478,6 +492,13 @@ class VolumeHudStateMachine(
         }
         fill.target = virtualFillTarget
         moving = fill.step(dt) || moving
+
+        // Trigger wall stretch / swell at the exact frame the visual liquid reaches 0% / 100%
+        if (pendingVisualWall && mode != Mode.HIDDEN && mode != Mode.DRAGGING && isVisuallyAtWall(holdingIsUp)) {
+            pendingVisualWall = false
+            applyTargets(isUp = holdingIsUp, isPressed = isHolding, hitBoundary = true)
+            moving = true
+        }
         moving = alpha.step(dt) || moving
         moving = highlight.step(dt) || moving
 
@@ -674,6 +695,10 @@ class VolumeHudStateMachine(
 
     fun destroy() {
         handler.removeCallbacks(autoHideRunnable)
+    }
+
+    private fun isVisuallyAtWall(isUp: Boolean): Boolean {
+        return if (isUp) fill.value >= 1f - VISUAL_WALL_EPS else fill.value <= VISUAL_WALL_EPS
     }
 
     private fun currentBaseWidthPx(pressed: Boolean): Float {
