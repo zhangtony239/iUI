@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iUI</string>
+    <string name="accessibility_service_description">提供液态玻璃风格的底部小白条与音量调节悬浮层；前台为 iDroid (dev.idroid.panel) 时自动静默。</string>
+    <string name="shortcut_settings_short">设置</string>
+    <string name="shortcut_settings_long">iUI 设置与关于</string>
+    <string name="perm_title">启用 iUI</string>
+    <string name="perm_subtitle">仅需以下两项权限，完成后自动退出并在后台运行</string>
+    <string name="perm_overlay">悬浮窗权限</string>
+    <string name="perm_overlay_desc">用于显示底部小白条、液态玻璃音量条与边缘遮罩</string>
+    <string name="perm_accessibility">无障碍服务</string>
+    <string name="perm_accessibility_desc">用于劫持音量键、执行返回桌面手势、识别 iDroid 静默及低频黑白反色</string>
+    <string name="status_granted">已开启</string>
+    <string name="status_missing">去开启</string>
+    <string name="settings_about_title">关于</string>
+    <string name="settings_about_tagline">iOS 27 Liquid Glass 风味全局 UI 层\n与 iDroid (dev.idroid.panel) 配合使用</string>
+
+    <!-- Settings screen -->
+    <string name="settings_version_summary">版本 %1$s · 与 iDroid 配合使用</string>
+    <string name="settings_section_permissions">权限</string>
+    <string name="settings_perm_overlay">悬浮窗权限</string>
+    <string name="settings_perm_accessibility">无障碍服务</string>
+    <string name="settings_state_granted">已授权</string>
+    <string name="settings_state_missing">未授权</string>
+    <string name="settings_state_running">运行中</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">未开启</string>
+    <string name="settings_section_status">运行状态</string>
+    <string name="settings_status_idroid_silence">iDroid 静默</string>
+    <string name="settings_status_silenced">静默中</string>
+    <string name="settings_status_active">接管中</string>
+    <string name="settings_status_foreground_pkg">当前前台包</string>
+    <string name="settings_status_bar_style">小白条反色</string>
+    <string name="settings_bar_dark_on_light">深色条（浅底）</string>
+    <string name="settings_bar_light_on_dark">浅色条（深底）</string>
+    <string name="settings_status_bar_value">%1$s（%2$s）</string>
+    <string name="settings_status_blur">背景模糊</string>
+    <string name="settings_status_motor">马达能力</string>
+    <string name="settings_status_transient">瞬态触感</string>
+    <string name="settings_section_haptics">震动诊断</string>
+    <string name="settings_haptics_step">测试常规步进 tick</string>
+    <string name="settings_haptics_step_value">2ms 兜底</string>
+    <string name="settings_haptics_boundary">测试到达边界 tick</string>
+    <string name="settings_haptics_boundary_value">5ms 兜底</string>
+    <string name="settings_haptics_footer">优先调用 RichTap 瞬态波形；不可用时回退至对应时长短震。</string>
+</resources>

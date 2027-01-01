@@ -1,17 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">iUI</string>
-    <string name="accessibility_service_description">提供液态玻璃风格的底部小白条与音量调节悬浮层；前台为 iDroid (dev.idroid.panel) 时自动静默。</string>
-    <string name="shortcut_settings_short">设置</string>
-    <string name="shortcut_settings_long">iUI 设置与关于</string>
-    <string name="perm_title">启用 iUI</string>
-    <string name="perm_subtitle">仅需以下两项权限，完成后自动退出并在后台运行</string>
-    <string name="perm_overlay">悬浮窗权限</string>
-    <string name="perm_overlay_desc">用于显示底部小白条、液态玻璃音量条与边缘遮罩</string>
-    <string name="perm_accessibility">无障碍服务</string>
-    <string name="perm_accessibility_desc">用于劫持音量键、执行返回桌面手势、识别 iDroid 静默及低频黑白反色</string>
-    <string name="status_granted">已开启</string>
-    <string name="status_missing">去开启</string>
-    <string name="settings_about_title">关于</string>
-    <string name="settings_about_tagline">iOS 27 Liquid Glass 风味全局 UI 层\n与 iDroid (dev.idroid.panel) 配合使用</string>
+    <string name="accessibility_service_description">Provides a Liquid Glass home indicator bar and volume overlay. Automatically silences while iDroid (dev.idroid.panel) is in the foreground.</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">iUI Settings &amp; About</string>
+    <string name="perm_title">Enable iUI</string>
+    <string name="perm_subtitle">Only two permissions are needed. Closes automatically once granted.</string>
+    <string name="perm_overlay">Display over other apps</string>
+    <string name="perm_overlay_desc">Used to draw the home indicator bar, Liquid Glass volume HUD, and edge mask</string>
+    <string name="perm_accessibility">Accessibility service</string>
+    <string name="perm_accessibility_desc">Used for volume key interception, home gesture, iDroid silence detection, and home bar polarity</string>
+    <string name="status_granted">Enabled</string>
+    <string name="status_missing">Enable</string>
+    <string name="settings_about_title">About</string>
+    <string name="settings_about_tagline">iOS 27 Liquid Glass-inspired global UI layer\nDesigned to pair with iDroid (dev.idroid.panel)</string>
+
+    <!-- Settings screen -->
+    <string name="settings_version_summary">Version %1$s · Works with iDroid</string>
+    <string name="settings_section_permissions">Permissions</string>
+    <string name="settings_perm_overlay">Display over other apps</string>
+    <string name="settings_perm_accessibility">Accessibility service</string>
+    <string name="settings_state_granted">Allowed</string>
+    <string name="settings_state_missing">Not allowed</string>
+    <string name="settings_state_running">Active</string>
+    <string name="settings_state_enabled">Enabled</string>
+    <string name="settings_state_disabled">Off</string>
+    <string name="settings_section_status">Status</string>
+    <string name="settings_status_idroid_silence">iDroid silence</string>
+    <string name="settings_status_silenced">Silenced</string>
+    <string name="settings_status_active">Active</string>
+    <string name="settings_status_foreground_pkg">Foreground app</string>
+    <string name="settings_status_bar_style">Home bar polarity</string>
+    <string name="settings_bar_dark_on_light">Dark (light bg)</string>
+    <string name="settings_bar_light_on_dark">Light (dark bg)</string>
+    <string name="settings_status_bar_value">%1$s (%2$s)</string>
+    <string name="settings_status_blur">Background blur</string>
+    <string name="settings_status_motor">Haptic motor</string>
+    <string name="settings_status_transient">Transient haptics</string>
+    <string name="settings_section_haptics">Haptics test</string>
+    <string name="settings_haptics_step">Test step tick</string>
+    <string name="settings_haptics_step_value">2ms fallback</string>
+    <string name="settings_haptics_boundary">Test boundary tick</string>
+    <string name="settings_haptics_boundary_value">5ms fallback</string>
+    <string name="settings_haptics_footer">Uses RichTap transient waveforms first, falling back to short one-shot pulses.</string>
 </resources>

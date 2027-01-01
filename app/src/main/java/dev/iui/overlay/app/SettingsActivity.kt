@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,9 +38,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -52,6 +59,11 @@ import dev.iui.overlay.core.RichTapHapticPlayer
 import dev.iui.overlay.ui.SystemBlurBridge
 import java.util.Locale
 
+private const val AUTHOR_HANDLE = "zhangtony239"
+private const val AUTHOR_URL = "https://github.com/zhangtony239"
+private const val IDROID_NAME = "iDroid"
+private const val IDROID_URL = "https://github.com/tiann/iDroid"
+
 @Immutable
 private data class SettingsRuntimeStatus(
     val overlayGranted: Boolean = false,
@@ -60,7 +72,7 @@ private data class SettingsRuntimeStatus(
     val silenced: Boolean = false,
     val foregroundPackage: String = "—",
     val luminanceText: String = "0.00",
-    val barStyle: String = "—",
+    val isLightBackground: Boolean = false,
     val blurStatus: String = "—",
     val hasVibrator: Boolean = false,
     val hasAmplitude: Boolean = false,
@@ -114,7 +126,7 @@ class SettingsActivity : ComponentActivity() {
             silenced = IUIAccessibilityService.isSilenced,
             foregroundPackage = IUIAccessibilityService.currentForegroundPackage.ifEmpty { "—" },
             luminanceText = String.format(Locale.US, "%.2f", IUIAccessibilityService.lastLuminance),
-            barStyle = if (IUIAccessibilityService.isLightBackground) "深色条（浅底）" else "浅色条（深底）",
+            isLightBackground = IUIAccessibilityService.isLightBackground,
             blurStatus = SystemBlurBridge.lastStatus,
             hasVibrator = hasVib,
             hasAmplitude = hasAmp,
@@ -170,6 +182,62 @@ private fun SettingsScreen(
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val headerHeight = statusBarTop + 52.dp
+
+    val barStyleLabel = stringResource(
+        if (status.isLightBackground) {
+            R.string.settings_bar_dark_on_light
+        } else {
+            R.string.settings_bar_light_on_dark
+        },
+    )
+
+    val versionSummaryRaw = stringResource(
+        R.string.settings_version_summary,
+        BuildConfig.VERSION_NAME,
+    )
+    val versionSummaryText = remember(versionSummaryRaw, palette.secondaryText) {
+        val start = versionSummaryRaw.indexOf(IDROID_NAME)
+        buildAnnotatedString {
+            if (start >= 0) {
+                append(versionSummaryRaw.substring(0, start))
+                withLink(
+                    LinkAnnotation.Url(
+                        url = IDROID_URL,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = palette.secondaryText,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        ),
+                    ),
+                ) {
+                    append(IDROID_NAME)
+                }
+                append(versionSummaryRaw.substring(start + IDROID_NAME.length))
+            } else {
+                append(versionSummaryRaw)
+            }
+        }
+    }
+
+    val footerText = remember(palette.sectionHeaderText) {
+        buildAnnotatedString {
+            withLink(
+                LinkAnnotation.Url(
+                    url = AUTHOR_URL,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = palette.sectionHeaderText,
+                            textDecoration = TextDecoration.Underline,
+                        ),
+                    ),
+                ),
+            ) {
+                append(AUTHOR_HANDLE)
+            }
+            append(" · Apache 2.0")
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -227,7 +295,7 @@ private fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             BasicText(
-                                text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 与 iDroid 配合使用",
+                                text = versionSummaryText,
                                 style = TextStyle(
                                     color = palette.secondaryText,
                                     fontSize = 13.sp,
@@ -240,11 +308,20 @@ private fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Permissions section
-                SettingsSectionHeader(text = "权限", palette = palette)
+                SettingsSectionHeader(
+                    text = stringResource(R.string.settings_section_permissions),
+                    palette = palette,
+                )
                 SettingsGroupCard(palette = palette) {
                     SettingsRow(
-                        title = "悬浮窗权限",
-                        value = if (status.overlayGranted) "已授权" else "未授权",
+                        title = stringResource(R.string.settings_perm_overlay),
+                        value = stringResource(
+                            if (status.overlayGranted) {
+                                R.string.settings_state_granted
+                            } else {
+                                R.string.settings_state_missing
+                            },
+                        ),
                         valueColor = if (status.overlayGranted) palette.secondaryText else palette.orange,
                         iconBackground = palette.blue,
                         icon = { LayersIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
@@ -254,12 +331,14 @@ private fun SettingsScreen(
                     )
                     SettingsSeparator(palette = palette, startIndent = 57.dp)
                     SettingsRow(
-                        title = "无障碍服务",
-                        value = when {
-                            status.accessibilityEnabled && status.serviceRunning -> "运行中"
-                            status.accessibilityEnabled -> "已开启"
-                            else -> "未开启"
-                        },
+                        title = stringResource(R.string.settings_perm_accessibility),
+                        value = stringResource(
+                            when {
+                                status.accessibilityEnabled && status.serviceRunning -> R.string.settings_state_running
+                                status.accessibilityEnabled -> R.string.settings_state_enabled
+                                else -> R.string.settings_state_disabled
+                            },
+                        ),
                         valueColor = when {
                             status.accessibilityEnabled && status.serviceRunning -> palette.secondaryText
                             status.accessibilityEnabled -> palette.blue
@@ -276,41 +355,54 @@ private fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Runtime status section
-                SettingsSectionHeader(text = "运行状态", palette = palette)
+                SettingsSectionHeader(
+                    text = stringResource(R.string.settings_section_status),
+                    palette = palette,
+                )
                 SettingsGroupCard(palette = palette) {
                     SettingsRow(
-                        title = "iDroid 静默",
-                        value = if (status.silenced) "静默中" else "接管中",
+                        title = stringResource(R.string.settings_status_idroid_silence),
+                        value = stringResource(
+                            if (status.silenced) {
+                                R.string.settings_status_silenced
+                            } else {
+                                R.string.settings_status_active
+                            },
+                        ),
                         valueColor = if (status.silenced) palette.orange else palette.secondaryText,
                         palette = palette,
                     )
                     SettingsSeparator(palette = palette)
                     SettingsRow(
-                        title = "当前前台包",
+                        title = stringResource(R.string.settings_status_foreground_pkg),
                         value = status.foregroundPackage,
                         palette = palette,
                     )
                     SettingsSeparator(palette = palette)
                     SettingsRow(
-                        title = "小白条反色",
-                        value = "${status.barStyle}（${status.luminanceText}）",
+                        title = stringResource(R.string.settings_status_bar_style),
+                        value = stringResource(
+                            R.string.settings_status_bar_value,
+                            barStyleLabel,
+                            status.luminanceText,
+                        ),
                         palette = palette,
                     )
                     SettingsSeparator(palette = palette)
                     SettingsRow(
-                        title = "背景模糊",
+                        title = stringResource(R.string.settings_status_blur),
                         value = status.blurStatus,
                         palette = palette,
                     )
                     SettingsSeparator(palette = palette)
                     SettingsRow(
-                        title = "马达能力",
+                        title = stringResource(R.string.settings_status_motor),
                         value = "vib=${status.hasVibrator} · amp=${status.hasAmplitude}",
                         palette = palette,
                     )
                     SettingsSeparator(palette = palette)
                     SettingsRow(
-                        title = "瞬态触感",
+                        title = stringResource(R.string.settings_status_transient),
                         value = "primTick=${status.hasTickPrimitive} · richTap=${status.hasRichTap}",
                         palette = palette,
                     )
@@ -319,11 +411,14 @@ private fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Haptics diagnostic section
-                SettingsSectionHeader(text = "震动诊断", palette = palette)
+                SettingsSectionHeader(
+                    text = stringResource(R.string.settings_section_haptics),
+                    palette = palette,
+                )
                 SettingsGroupCard(palette = palette) {
                     SettingsRow(
-                        title = "测试常规步进 tick",
-                        value = "2ms 兜底",
+                        title = stringResource(R.string.settings_haptics_step),
+                        value = stringResource(R.string.settings_haptics_step_value),
                         iconBackground = palette.indigo,
                         icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
                         showChevron = true,
@@ -332,8 +427,8 @@ private fun SettingsScreen(
                     )
                     SettingsSeparator(palette = palette, startIndent = 57.dp)
                     SettingsRow(
-                        title = "测试到达边界 tick",
-                        value = "5ms 兜底",
+                        title = stringResource(R.string.settings_haptics_boundary),
+                        value = stringResource(R.string.settings_haptics_boundary_value),
                         iconBackground = palette.orange,
                         icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
                         showChevron = true,
@@ -342,14 +437,14 @@ private fun SettingsScreen(
                     )
                 }
                 SettingsSectionFooter(
-                    text = "优先调用 RichTap 瞬态波形；不可用时回退至对应时长短震。",
+                    text = stringResource(R.string.settings_haptics_footer),
                     palette = palette,
                 )
 
                 Spacer(modifier = Modifier.height(28.dp))
 
                 BasicText(
-                    text = "zhangtony239 · Apache 2.0",
+                    text = footerText,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
