@@ -4,7 +4,7 @@
 
 **Liquid Glass UI overlay for Android**
 
-Designed to pair seamlessly with [iDroid](https://github.com/tiann/idroid) (`dev.idroid.panel`).
+Designed to pair seamlessly with [iDroid](https://github.com/tiann/idroid).
 
 **English** | [简体中文](README_zh.md)
 
@@ -14,8 +14,6 @@ Designed to pair seamlessly with [iDroid](https://github.com/tiann/idroid) (`dev
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 </div>
-
----
 
 ## Features
 

@@ -4,7 +4,7 @@
 
 **适用于 Android 的 Liquid Glass UI 叠加层**
 
-专为搭配 [iDroid](https://github.com/tiann/idroid)（`dev.idroid.panel`）使用而设计。
+专为搭配 [iDroid](https://github.com/tiann/idroid) 使用而设计。
 
 [English](README.md) | **简体中文**
 
@@ -14,8 +14,6 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 </div>
-
----
 
 ## 功能特性
 
