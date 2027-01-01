@@ -59,16 +59,8 @@ class VolumeHudOverlayView(
     private val fallbackRect = RectF()
     private val fallbackClipPath = Path()
 
-    private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val glyphStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val speakerPath = Path()
-    private val arcRect = RectF()
+    private val speakerIcon = SpeakerIconRenderer()
+    private var speakerNeedsSnap = true
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
@@ -119,6 +111,7 @@ class VolumeHudOverlayView(
 
     fun hideImmediately() {
         isDragging = false
+        speakerNeedsSnap = true
         blurBridge.clear()
         stateMachine.hideImmediately()
         stopLoop()
@@ -170,7 +163,19 @@ class VolumeHudOverlayView(
         }
         lastFrameNanos = frameTimeNanos
 
-        val moving = stateMachine.stepAll(dt)
+        val stateMoving = stateMachine.stepAll(dt)
+        val iconTargetFill = stateMachine.fill.target
+        val iconMoving = if (speakerNeedsSnap && stateMachine.alpha.value > 0.003f) {
+            speakerIcon.snapToFill(iconTargetFill)
+            speakerNeedsSnap = false
+            false
+        } else if (stateMachine.alpha.value > 0.003f) {
+            speakerIcon.step(dt, iconTargetFill)
+        } else {
+            speakerNeedsSnap = true
+            false
+        }
+        val moving = stateMoving || iconMoving
         invalidate()
 
         if (moving) {
@@ -308,69 +313,16 @@ class VolumeHudOverlayView(
         val glyphAlpha = (widthFactor.coerceIn(0f, 1f) * hudAlpha.coerceIn(0f, 1f))
         if (glyphAlpha <= 0.02f) return
 
-        val iconSize = (w * 0.44f).coerceIn(dp(12f), dp(22f))
-        val iconCenterY = centerY + h * 0.5f - w * 0.52f
+        // Calibrated directly from 120fps speaker_icon capture: cone height = 52/163 ≈ 0.32*W,
+        // vertically centered inside the bottom semicircle (≈ 0.49*W above capsule bottom edge).
+        val bodyH = (w * 0.32f).coerceIn(dp(10f), dp(21f))
+        val iconCenterY = centerY + h * 0.5f - w * 0.49f
 
-        // Switch icon tint smoothly based on whether the bright liquid fill covers the bottom glyph
-        val coveredByFill = fillRatio >= 0.13f
-        val baseRgb = if (coveredByFill) {
-            Color.rgb(122, 124, 130)
-        } else {
-            Color.rgb(225, 228, 234)
+        if (speakerNeedsSnap) {
+            speakerIcon.snapToFill(stateMachine.fill.target)
+            speakerNeedsSnap = false
         }
-        val finalColor = Color.argb(
-            (glyphAlpha * if (coveredByFill) 235f else 205f).roundToInt().coerceIn(0, 255),
-            Color.red(baseRgb),
-            Color.green(baseRgb),
-            Color.blue(baseRgb)
-        )
-
-        glyphFillPaint.color = finalColor
-        glyphStrokePaint.color = finalColor
-        glyphStrokePaint.strokeWidth = (iconSize * 0.105f).coerceAtLeast(1.8f)
-
-        // Speaker cone body positioned slightly left of center to leave room for waves
-        val bodyLeft = centerX - iconSize * 0.44f
-        val coneRight = centerX - iconSize * 0.03f
-        val boxHalfH = iconSize * 0.18f
-        val coneHalfH = iconSize * 0.38f
-
-        speakerPath.reset()
-        speakerPath.moveTo(bodyLeft, iconCenterY - boxHalfH)
-        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY - boxHalfH)
-        speakerPath.lineTo(coneRight, iconCenterY - coneHalfH)
-        speakerPath.lineTo(coneRight, iconCenterY + coneHalfH)
-        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY + boxHalfH)
-        speakerPath.lineTo(bodyLeft, iconCenterY + boxHalfH)
-        speakerPath.close()
-        canvas.drawPath(speakerPath, glyphFillPaint)
-
-        val originX = coneRight - iconSize * 0.02f
-        if (fillRatio <= 0.005f) {
-            // Muted diagonal slash across icon
-            val s = iconSize * 0.42f
-            canvas.drawLine(
-                centerX - s * 0.85f,
-                iconCenterY - s * 0.85f,
-                centerX + s * 0.90f,
-                iconCenterY + s * 0.85f,
-                glyphStrokePaint
-            )
-            return
-        }
-
-        // Sound waves scale with active volume level (1..3 arcs like iOS)
-        val waveCount = when {
-            fillRatio >= 0.66f -> 3
-            fillRatio >= 0.33f -> 2
-            else -> 1
-        }
-        for (i in 1..waveCount) {
-            val r = iconSize * (0.17f + i * 0.125f)
-            arcRect.set(originX - r, iconCenterY - r, originX + r, iconCenterY + r)
-            val sweep = 66f + i * 6f
-            canvas.drawArc(arcRect, -sweep * 0.5f, sweep, false, glyphStrokePaint)
-        }
+        speakerIcon.draw(canvas, centerX, iconCenterY, bodyH, glyphAlpha)
     }
 
     @SuppressLint("ClickableViewAccessibility")

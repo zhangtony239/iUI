@@ -69,16 +69,8 @@ class LandscapeVolumeHudOverlayView(
     private val fallbackRect = RectF()
     private val fallbackClipPath = Path()
 
-    private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val glyphStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val speakerPath = Path()
-    private val arcRect = RectF()
+    private val speakerIcon = SpeakerIconRenderer()
+    private var speakerNeedsSnap = true
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.RIGHT
@@ -147,6 +139,7 @@ class LandscapeVolumeHudOverlayView(
     fun hideImmediately() {
         cancelPendingLongPress()
         isDragging = false
+        speakerNeedsSnap = true
         blurBridge.clear()
         stateMachine.hideImmediately()
         stopLoop()
@@ -205,7 +198,19 @@ class LandscapeVolumeHudOverlayView(
         }
         lastFrameNanos = frameTimeNanos
 
-        val moving = stateMachine.stepAll(dt)
+        val stateMoving = stateMachine.stepAll(dt)
+        val iconTargetFill = stateMachine.fill.target
+        val iconMoving = if (speakerNeedsSnap && stateMachine.alpha.value > 0.003f) {
+            speakerIcon.snapToFill(iconTargetFill)
+            speakerNeedsSnap = false
+            false
+        } else if (stateMachine.alpha.value > 0.003f) {
+            speakerIcon.step(dt, iconTargetFill)
+        } else {
+            speakerNeedsSnap = true
+            false
+        }
+        val moving = stateMoving || iconMoving
         invalidate()
 
         if (moving) {
@@ -345,68 +350,15 @@ class LandscapeVolumeHudOverlayView(
         val glyphAlpha = (thickFactor.coerceIn(0f, 1f) * hudAlpha.coerceIn(0f, 1f))
         if (glyphAlpha <= 0.02f) return
 
-        // Calibrated directly from iOS landscape screenshot: size ≈ 0.43*H, centerX = left + 0.68*H
-        val iconSize = (h * 0.43f).coerceIn(dp(12f), dp(22f))
-        val iconCenterX = (centerX - w * 0.5f) + h * 0.68f
-        val iconCenterY = centerY
+        // Cone height ≈ 0.34*H, centered on left side so even 3 waves stay neatly inside capsule
+        val bodyH = (h * 0.34f).coerceIn(dp(10f), dp(20f))
+        val iconCenterX = (centerX - w * 0.5f) + h * 0.72f
 
-        val fillRightX = (centerX - w * 0.5f) + w * fillRatio
-        val coveredByFill = fillRightX >= iconCenterX + iconSize * 0.25f
-        val baseRgb = if (coveredByFill) {
-            Color.rgb(122, 124, 130)
-        } else {
-            Color.rgb(225, 228, 234)
+        if (speakerNeedsSnap) {
+            speakerIcon.snapToFill(stateMachine.fill.target)
+            speakerNeedsSnap = false
         }
-        val finalColor = Color.argb(
-            (glyphAlpha * if (coveredByFill) 235f else 205f).roundToInt().coerceIn(0, 255),
-            Color.red(baseRgb),
-            Color.green(baseRgb),
-            Color.blue(baseRgb)
-        )
-
-        glyphFillPaint.color = finalColor
-        glyphStrokePaint.color = finalColor
-        glyphStrokePaint.strokeWidth = (iconSize * 0.105f).coerceAtLeast(1.8f)
-
-        val bodyLeft = iconCenterX - iconSize * 0.44f
-        val coneRight = iconCenterX - iconSize * 0.03f
-        val boxHalfH = iconSize * 0.18f
-        val coneHalfH = iconSize * 0.38f
-
-        speakerPath.reset()
-        speakerPath.moveTo(bodyLeft, iconCenterY - boxHalfH)
-        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY - boxHalfH)
-        speakerPath.lineTo(coneRight, iconCenterY - coneHalfH)
-        speakerPath.lineTo(coneRight, iconCenterY + coneHalfH)
-        speakerPath.lineTo(bodyLeft + iconSize * 0.18f, iconCenterY + boxHalfH)
-        speakerPath.lineTo(bodyLeft, iconCenterY + boxHalfH)
-        speakerPath.close()
-        canvas.drawPath(speakerPath, glyphFillPaint)
-
-        val originX = coneRight - iconSize * 0.02f
-        if (fillRatio <= 0.005f) {
-            val s = iconSize * 0.42f
-            canvas.drawLine(
-                iconCenterX - s * 0.85f,
-                iconCenterY - s * 0.85f,
-                iconCenterX + s * 0.90f,
-                iconCenterY + s * 0.85f,
-                glyphStrokePaint
-            )
-            return
-        }
-
-        val waveCount = when {
-            fillRatio >= 0.66f -> 3
-            fillRatio >= 0.33f -> 2
-            else -> 1
-        }
-        for (i in 1..waveCount) {
-            val r = iconSize * (0.17f + i * 0.125f)
-            arcRect.set(originX - r, iconCenterY - r, originX + r, iconCenterY + r)
-            val sweep = 66f + i * 6f
-            canvas.drawArc(arcRect, -sweep * 0.5f, sweep, false, glyphStrokePaint)
-        }
+        speakerIcon.draw(canvas, iconCenterX, centerY, bodyH, glyphAlpha)
     }
 
     @SuppressLint("ClickableViewAccessibility")
