@@ -20,6 +20,8 @@ jobs:
     name: Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -79,3 +81,21 @@ jobs:
           path: ${{ steps.variant.outputs.apk_glob }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1 | tr -d '\r')
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Error: failed to read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          TAG="v${VERSION_NAME}"
+          APK_FILE=$(ls ${{ steps.variant.outputs.apk_glob }} | head -n 1)
+          echo "Publishing GitHub Release ${TAG} with ${APK_FILE}"
+          gh release create "$TAG" "$APK_FILE" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
