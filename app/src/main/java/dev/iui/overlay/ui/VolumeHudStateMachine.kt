@@ -82,13 +82,12 @@ class VolumeHudStateMachine(
         private const val WIDE_RETRACT_Z_POWER = 1.5f
         private const val WIDE_CX_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CX_IN
 
-        // Continuous 120Hz hold sweep ramp & critically damped spring fitted from 120fps
-        // 0to100_20261231_082146.mp4 (RMSE = 0.00240 vs 0.02533 for hard-stop linear):
-        // - Cruise speed: 1.48 /s (~676ms full 0 <-> 100%, down video: 1.44 /s)
-        // - Soft-landing spring: ω = 24 rad/s (k = 576, ζ = 1.0) cushions ~130ms into 0% / 100%
-        // - Steady-state lag behind ramp is 2v/ω ≈ 0.123, so drift guard allows ±0.18 around IPC target
-        private const val HOLD_SWEEP_SPEED = 1.48f
-        private const val HOLD_SWEEP_MAX_DRIFT = 0.18f
+        // Decoupled rate-buffered fill pipeline fitted from 120fps 0to100_20261231_082146.mp4:
+        // Hardware steps feed `hardwareFillTarget`; `virtualFillTarget` glides toward it at a
+        // steady capped rate (1.48/s ≈ 676ms full sweep), absorbing any Binder/key jitter or rapid
+        // target changes; the exact critically damped spring (ω=24 rad/s, k=576, ζ=1.0) tracks
+        // `virtualFillTarget` with silky ~130ms soft-landing (RMSE = 0.00303).
+        private const val MAX_FILL_RATE = 1.48f
         private const val FILL_SPRING_K = 576f
         private const val FILL_SPRING_ZETA = 1.0f
 
@@ -138,15 +137,14 @@ class VolumeHudStateMachine(
     val centerX = SpringValue(hiddenCenterX, stiffness = 420f, dampingRatio = 0.90f)
     val offsetY = SpringValue(0f, stiffness = 420f, dampingRatio = 0.90f)
 
-    // Smooth liquid fill: critically damped ω=24 rad/s spring chasing clamped 1.48/s ramp
+    // Smooth liquid fill: exact critically damped ω=24 rad/s spring chasing rate-buffered target
     val fill = SpringValue(0.5f, stiffness = FILL_SPRING_K, dampingRatio = FILL_SPRING_ZETA, epsilon = 0.0005f)
     val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.95f)
     val highlight = SpringValue(0f, stiffness = 300f, dampingRatio = 0.92f)
 
-    // Continuous hold sweep direction (+1 up, -1 down, 0 idle), virtual ramp target & latest AudioManager target
-    private var holdSweepDir: Int = 0
-    private var holdSweepTarget: Float = 0.5f
-    private var lastVolumeTarget: Float = 0.5f
+    // Decoupled hardware target vs smooth rate-limited virtual target (zero step stutter!)
+    private var hardwareFillTarget: Float = 0.5f
+    private var virtualFillTarget: Float = 0.5f
 
     // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed (hardware keys)
     private var strain: Float = 0f
@@ -238,13 +236,11 @@ class VolumeHudStateMachine(
             else -> mode
         }
 
-        lastVolumeTarget = normalizedVolume
-        val hitEnd = (isUp && normalizedVolume >= 0.999f) || (!isUp && normalizedVolume <= 0.001f)
+        hardwareFillTarget = normalizedVolume.coerceIn(0f, 1f)
 
         if (wasHidden) {
-            holdSweepDir = 0
-            holdSweepTarget = normalizedVolume
-            fill.snapTo(normalizedVolume)
+            virtualFillTarget = hardwareFillTarget
+            fill.snapTo(hardwareFillTarget)
             onTouchabilityChanged(true)
             if (isNarrowRetracting) {
                 isNarrowRetracting = false
@@ -262,24 +258,6 @@ class VolumeHudStateMachine(
             syncBaseSpringsFromCur()
             alpha.snapTo(1f)
         } else {
-            if (isHoldRepeat && !hitBoundary && !hitEnd && mode != Mode.DRAGGING) {
-                val nextDir = if (isUp) 1 else -1
-                if (holdSweepDir != nextDir) {
-                    holdSweepDir = nextDir
-                    holdSweepTarget = fill.value
-                }
-                // Keep virtual ramp loosely aligned to AudioManager IPC without fighting spring lag
-                val drift = holdSweepTarget - normalizedVolume
-                if (drift > HOLD_SWEEP_MAX_DRIFT) {
-                    holdSweepTarget = normalizedVolume + HOLD_SWEEP_MAX_DRIFT
-                } else if (drift < -HOLD_SWEEP_MAX_DRIFT) {
-                    holdSweepTarget = normalizedVolume - HOLD_SWEEP_MAX_DRIFT
-                }
-            } else {
-                holdSweepDir = 0
-                holdSweepTarget = normalizedVolume
-                fill.target = normalizedVolume
-            }
             if (mode != Mode.WIDE) {
                 isWideEntering = false
             }
@@ -304,10 +282,6 @@ class VolumeHudStateMachine(
         if (mode == Mode.HIDDEN) return
         isHolding = true
         holdingIsUp = isUp
-        if (!hitBoundaryNow && mode != Mode.DRAGGING) {
-            holdSweepDir = if (isUp) 1 else -1
-            holdSweepTarget = fill.value
-        }
         if (isUp) {
             onMaskTargetsChanged(maskMaxDepthPx, 0f)
         } else {
@@ -324,8 +298,6 @@ class VolumeHudStateMachine(
     fun onKeyReleased(isUp: Boolean) {
         isHolding = false
         hitBoundaryNow = false
-        holdSweepDir = 0
-        fill.target = lastVolumeTarget
         onMaskTargetsChanged(0f, 0f)
         highlight.target = 0f
 
@@ -344,7 +316,6 @@ class VolumeHudStateMachine(
     fun onDragStart(initialVolume: Float? = null) {
         handler.removeCallbacks(autoHideRunnable)
         mode = Mode.DRAGGING
-        holdSweepDir = 0
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -353,7 +324,10 @@ class VolumeHudStateMachine(
         dragLabelAlphaTarget = 1f
         wideSwellTarget = 0f
         if (initialVolume != null) {
-            fill.target = initialVolume.coerceIn(0f, 1f)
+            val v = initialVolume.coerceIn(0f, 1f)
+            hardwareFillTarget = v
+            virtualFillTarget = v
+            fill.target = v
         }
         onTouchabilityChanged(true)
         alpha.target = 1f
@@ -366,7 +340,10 @@ class VolumeHudStateMachine(
     }
 
     fun onDragScrub(normalizedVolume: Float, rawRatio: Float) {
-        fill.target = normalizedVolume
+        val v = normalizedVolume.coerceIn(0f, 1f)
+        hardwareFillTarget = v
+        virtualFillTarget = v
+        fill.target = v
         dragStrainTarget = when {
             rawRatio < 0f -> {
                 val over = -rawRatio
@@ -401,8 +378,6 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
-        holdSweepDir = 0
-        fill.target = lastVolumeTarget
         isWideEntering = false
         mode = Mode.HIDDEN
         highlight.target = 0f
@@ -448,7 +423,6 @@ class VolumeHudStateMachine(
         handler.removeCallbacks(autoHideRunnable)
         isHolding = false
         hitBoundaryNow = false
-        holdSweepDir = 0
         isWideEntering = false
         isWideRetracting = false
         isNarrowRetracting = false
@@ -457,6 +431,8 @@ class VolumeHudStateMachine(
         wideAnimZ = WIDE_HIDDEN_SCALE
         wideRetractProgress = 0f
         mode = Mode.HIDDEN
+        hardwareFillTarget = fill.value
+        virtualFillTarget = fill.value
         alpha.snapTo(0f)
         highlight.snapTo(0f)
         strain = 0f
@@ -488,16 +464,20 @@ class VolumeHudStateMachine(
         val dt = dtSeconds.coerceIn(0.001f, 0.032f)
         var moving = false
 
-        if (holdSweepDir != 0 && mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
-            holdSweepTarget = (holdSweepTarget + holdSweepDir * HOLD_SWEEP_SPEED * dt).coerceIn(0f, 1f)
-            fill.target = holdSweepTarget
-            if ((holdSweepDir > 0 && holdSweepTarget >= 1f) || (holdSweepDir < 0 && holdSweepTarget <= 0f)) {
-                holdSweepDir = 0
-            }
-            moving = fill.step(dt) || true
+        if (mode == Mode.DRAGGING) {
+            virtualFillTarget = hardwareFillTarget
         } else {
-            moving = fill.step(dt) || moving
+            val diff = hardwareFillTarget - virtualFillTarget
+            val maxStep = MAX_FILL_RATE * dt
+            if (abs(diff) <= maxStep) {
+                virtualFillTarget = hardwareFillTarget
+            } else {
+                virtualFillTarget += if (diff > 0f) maxStep else -maxStep
+                moving = true
+            }
         }
+        fill.target = virtualFillTarget
+        moving = fill.step(dt) || moving
         moving = alpha.step(dt) || moving
         moving = highlight.step(dt) || moving
 

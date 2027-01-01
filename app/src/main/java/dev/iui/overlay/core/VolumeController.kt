@@ -3,6 +3,7 @@ package dev.iui.overlay.core
 import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -67,6 +68,15 @@ class VolumeController(
     var windowHapticFallback: ((isBoundary: Boolean) -> Boolean)? = null
 
     private val handler = Handler(Looper.getMainLooper())
+    // Serial background thread so AudioManager.setStreamVolume() Binder IPC never stalls
+    // the 120Hz Choreographer render loop or repeat cadence on the main thread.
+    private val ipcThread = HandlerThread("iUI-AudioIPC").apply { start() }
+    private val ipcHandler = Handler(ipcThread.looper)
+
+    @Volatile
+    private var pendingStream: Int = -1
+    @Volatile
+    private var pendingVolume: Int = -1
 
     private var activeKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
     private var holdStartedDispatched: Boolean = false
@@ -189,9 +199,7 @@ class VolumeController(
 
         if (targetIndex != lastScrubbedIndex) {
             lastScrubbedIndex = targetIndex
-            runCatching {
-                audioManager.setStreamVolume(stream, targetIndex, 0)
-            }
+            dispatchStreamVolumeAsync(stream, targetIndex)
             // iOS touch-scrubbing haptics: only top/bottom boundaries vibrate; silent in the middle.
             when {
                 targetIndex == maxVol && maxBoundaryArmed -> {
@@ -221,6 +229,8 @@ class VolumeController(
         lastScrubbedIndex = -1
         maxBoundaryArmed = false
         minBoundaryArmed = false
+        pendingStream = -1
+        pendingVolume = -1
     }
 
     fun cancelAndRelease() {
@@ -229,6 +239,8 @@ class VolumeController(
         isUpKeyPressed = false
         isDownKeyPressed = false
         cancelPendingHoldLoopOnly()
+        pendingStream = -1
+        pendingVolume = -1
         if (hadAny) {
             listener.onPhysicalKeyStateChanged(false, false)
         }
@@ -241,6 +253,22 @@ class VolumeController(
         isUpKeyPressed = false
         isDownKeyPressed = false
         cancelPendingHoldLoopOnly()
+        ipcHandler.removeCallbacksAndMessages(null)
+        ipcThread.quitSafely()
+    }
+
+    private fun dispatchStreamVolumeAsync(stream: Int, index: Int) {
+        pendingStream = stream
+        pendingVolume = index
+        ipcHandler.post {
+            runCatching {
+                audioManager.setStreamVolume(stream, index, 0)
+            }
+            if (pendingStream == stream && pendingVolume == index) {
+                pendingStream = -1
+                pendingVolume = -1
+            }
+        }
     }
 
     fun playHomeTick() {
@@ -259,15 +287,18 @@ class VolumeController(
         val minVol = audioManager.getStreamMinVolume(stream)
         val maxVol = audioManager.getStreamMaxVolume(stream).coerceAtLeast(minVol + 1)
         val range = maxVol - minVol
-        val current = audioManager.getStreamVolume(stream).coerceIn(minVol, maxVol)
+        val rawCurrent = if (isHoldRepeat && pendingStream == stream && pendingVolume >= minVol) {
+            pendingVolume
+        } else {
+            audioManager.getStreamVolume(stream)
+        }
+        val current = rawCurrent.coerceIn(minVol, maxVol)
 
         val next = computeNextVolume(current, minVol, maxVol, isUp)
         val hitBoundary = (isUp && current >= maxVol) || (!isUp && current <= minVol)
 
         if (next != current) {
-            runCatching {
-                audioManager.setStreamVolume(stream, next, 0)
-            }
+            dispatchStreamVolumeAsync(stream, next)
             val now = android.os.SystemClock.elapsedRealtime()
             val hitEnd = (next == minVol || next == maxVol)
             if (!isHoldRepeat) {
