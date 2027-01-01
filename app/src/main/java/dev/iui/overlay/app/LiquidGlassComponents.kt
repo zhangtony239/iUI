@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,9 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
@@ -63,14 +64,15 @@ internal data class IOSSettingsPalette(
     val secondaryText: Color,
     val sectionHeaderText: Color,
     val separator: Color,
+    val navBarSurfaceTint: Color,
     val glassSurfaceTint: Color,
+    val glassBorder: Color,
     val glassHighlightAlpha: Float,
     val glassShadowAlpha: Float,
     val blue: Color,
     val green: Color,
     val orange: Color,
     val indigo: Color,
-    val gray: Color,
 )
 
 @Composable
@@ -86,14 +88,15 @@ internal fun rememberIOSSettingsPalette(isDark: Boolean): IOSSettingsPalette {
                 secondaryText = Color(0xFF8E8E93),
                 sectionHeaderText = Color(0xFF8E8E93),
                 separator = Color(0xFF38383A),
-                glassSurfaceTint = Color(0xFF2C2C2E).copy(alpha = 0.42f),
-                glassHighlightAlpha = 0.42f,
-                glassShadowAlpha = 0.36f,
+                navBarSurfaceTint = Color(0xFF1C1C1E).copy(alpha = 0.72f),
+                glassSurfaceTint = Color(0xFF2C2C2E).copy(alpha = 0.56f),
+                glassBorder = Color.White.copy(alpha = 0.16f),
+                glassHighlightAlpha = 0.36f,
+                glassShadowAlpha = 0.30f,
                 blue = Color(0xFF0A84FF),
                 green = Color(0xFF30D158),
                 orange = Color(0xFFFF9F0A),
                 indigo = Color(0xFF5E5CE6),
-                gray = Color(0xFF8E8E93),
             )
         } else {
             IOSSettingsPalette(
@@ -105,14 +108,15 @@ internal fun rememberIOSSettingsPalette(isDark: Boolean): IOSSettingsPalette {
                 secondaryText = Color(0xFF8E8E93),
                 sectionHeaderText = Color(0xFF6C6C70),
                 separator = Color(0xFFC6C6C8).copy(alpha = 0.75f),
-                glassSurfaceTint = Color.White.copy(alpha = 0.58f),
-                glassHighlightAlpha = 0.90f,
-                glassShadowAlpha = 0.12f,
+                navBarSurfaceTint = Color(0xFFFFFFFF).copy(alpha = 0.74f),
+                glassSurfaceTint = Color.White.copy(alpha = 0.66f),
+                glassBorder = Color.Black.copy(alpha = 0.08f),
+                glassHighlightAlpha = 0.85f,
+                glassShadowAlpha = 0.09f,
                 blue = Color(0xFF007AFF),
                 green = Color(0xFF34C759),
                 orange = Color(0xFFFF9500),
                 indigo = Color(0xFF5856D6),
-                gray = Color(0xFF8E8E93),
             )
         }
     }
@@ -278,24 +282,57 @@ internal fun SettingsRow(
 }
 
 /**
- * Floating iOS 26/27 Liquid Glass circular button powered by Kyant0/AndroidLiquidGlass.
- * Refracts and blurs the real Settings list scrolling underneath it.
+ * Full-width frosted iOS navigation bar backdrop using lightweight single-pass blur
+ * (drawPlainBackdrop: no lens, no highlight, no shadow AGSL overhead).
  */
 @Composable
-internal fun LiquidGlassCircleButton(
+internal fun FrostedNavBarSurface(
+    backdrop: Backdrop,
+    palette: IOSSettingsPalette,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawPlainBackdrop(
+                backdrop = backdrop,
+                shape = { RectangleShape },
+                effects = {
+                    blur(14f.dp.toPx())
+                },
+                onDrawSurface = {
+                    drawRect(palette.navBarSurfaceTint)
+                },
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(palette.separator),
+        )
+    }
+}
+
+/**
+ * Lightweight circular Liquid Glass back button matching iOS Settings header.
+ * Drops chromaticAberration / depthEffect / vibrancy to stay silky smooth while scrolling.
+ */
+@Composable
+internal fun LiquidGlassBackButton(
     backdrop: Backdrop,
     palette: IOSSettingsPalette,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
-    icon: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressProgress by animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
-        label = "glassCirclePress",
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 520f),
+        label = "backPress",
     )
 
     Box(
@@ -305,34 +342,33 @@ internal fun LiquidGlassCircleButton(
                 backdrop = backdrop,
                 shape = { Capsule() },
                 effects = {
-                    vibrancy()
-                    blur(10f.dp.toPx())
+                    blur(6f.dp.toPx())
                     lens(
-                        refractionHeight = 10f.dp.toPx(),
-                        refractionAmount = 18f.dp.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = true,
+                        refractionHeight = 6f.dp.toPx(),
+                        refractionAmount = 10f.dp.toPx(),
+                        depthEffect = false,
+                        chromaticAberration = false,
                     )
                 },
                 highlight = {
                     Highlight.Default.copy(
-                        width = 0.7.dp,
-                        blurRadius = 0.35.dp,
+                        width = 0.75.dp,
+                        blurRadius = 0.25.dp,
                         alpha = palette.glassHighlightAlpha,
                     )
                 },
                 shadow = {
                     Shadow(
-                        radius = 14.dp,
-                        offset = DpOffset(0.dp, 4.dp),
+                        radius = 8.dp,
+                        offset = DpOffset(0.dp, 2.dp),
                         color = Color.Black.copy(alpha = palette.glassShadowAlpha),
                     )
                 },
                 innerShadow = {
                     if (pressProgress > 0.01f) {
                         InnerShadow(
-                            radius = 5.dp * pressProgress,
-                            alpha = pressProgress * 0.32f,
+                            radius = 4.dp * pressProgress,
+                            alpha = pressProgress * 0.28f,
                         )
                     } else {
                         null
@@ -345,6 +381,10 @@ internal fun LiquidGlassCircleButton(
                 },
                 onDrawSurface = {
                     drawRect(palette.glassSurfaceTint)
+                    drawCircle(
+                        color = palette.glassBorder,
+                        style = Stroke(width = 0.6.dp.toPx()),
+                    )
                     if (pressProgress > 0.01f) {
                         drawRect(Color.White.copy(alpha = 0.14f * pressProgress))
                     }
@@ -358,67 +398,9 @@ internal fun LiquidGlassCircleButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        icon()
-    }
-}
-
-/**
- * Floating iOS 26/27 Liquid Glass navigation title capsule that softly fades in
- * once the large title scrolls out of view.
- */
-@Composable
-internal fun LiquidGlassTitlePill(
-    backdrop: Backdrop,
-    palette: IOSSettingsPalette,
-    title: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .height(40.dp)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { Capsule() },
-                effects = {
-                    vibrancy()
-                    blur(12f.dp.toPx())
-                    lens(
-                        refractionHeight = 10f.dp.toPx(),
-                        refractionAmount = 16f.dp.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = false,
-                    )
-                },
-                highlight = {
-                    Highlight.Default.copy(
-                        width = 0.7.dp,
-                        blurRadius = 0.35.dp,
-                        alpha = palette.glassHighlightAlpha,
-                    )
-                },
-                shadow = {
-                    Shadow(
-                        radius = 14.dp,
-                        offset = DpOffset(0.dp, 4.dp),
-                        color = Color.Black.copy(alpha = palette.glassShadowAlpha),
-                    )
-                },
-                onDrawSurface = {
-                    drawRect(palette.glassSurfaceTint)
-                },
-            )
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            text = title,
-            maxLines = 1,
-            style = TextStyle(
-                color = palette.primaryText,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2).sp,
-            ),
+        ChevronLeftIcon(
+            color = palette.primaryText,
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -428,25 +410,13 @@ internal fun LiquidGlassTitlePill(
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun RefreshIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun ChevronLeftIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = Stroke(width = size.minDimension * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val inset = size.minDimension * 0.16f
-        val arcSize = size.minDimension - inset * 2f
-        drawArc(
-            color = color,
-            startAngle = -55f,
-            sweepAngle = 295f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(arcSize, arcSize),
-            style = stroke,
-        )
-        val tip = Offset(size.width * 0.78f, size.height * 0.25f)
+        val stroke = Stroke(width = size.minDimension * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val path = Path().apply {
-            moveTo(tip.x - size.width * 0.18f, tip.y - size.height * 0.04f)
-            lineTo(tip.x, tip.y)
-            lineTo(tip.x - size.width * 0.02f, tip.y + size.height * 0.18f)
+            moveTo(size.width * 0.60f, size.height * 0.18f)
+            lineTo(size.width * 0.30f, size.height * 0.50f)
+            lineTo(size.width * 0.60f, size.height * 0.82f)
         }
         drawPath(path = path, color = color, style = stroke)
     }
@@ -546,7 +516,6 @@ internal fun AppProfileIcon(modifier: Modifier = Modifier) {
             color = Color(0xFF1C1C1E),
             cornerRadius = r,
         )
-        // Minimal iUI glyph: volume capsule + bottom home indicator bar
         drawRoundRect(
             color = Color.White.copy(alpha = 0.28f),
             topLeft = Offset(size.width * 0.40f, size.height * 0.20f),

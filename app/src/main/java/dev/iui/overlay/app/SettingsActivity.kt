@@ -28,14 +28,11 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -72,8 +69,9 @@ private data class SettingsRuntimeStatus(
 )
 
 /**
- * Clean iOS Settings-style screen with real Kyant0/AndroidLiquidGlass
- * (`com.kyant.backdrop`) floating controls refracting the scrolling list.
+ * Clean iOS Settings-style screen using Kyant0/AndroidLiquidGlass
+ * (`com.kyant.backdrop`): full-width frosted navigation bar on scroll
+ * and a lightweight circular Liquid Glass back button.
  */
 class SettingsActivity : ComponentActivity() {
 
@@ -88,7 +86,7 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             SettingsScreen(
                 status = runtimeStatus,
-                onRefresh = { runtimeStatus = readRuntimeStatus() },
+                onBack = { finish() },
                 onOpenOverlaySettings = { PermissionsHelper.openOverlaySettings(this) },
                 onOpenAccessibilitySettings = { PermissionsHelper.openAccessibilitySettings(this) },
                 onTestTick = { isBoundary -> runHapticDiagnostic(isBoundary) },
@@ -150,7 +148,7 @@ class SettingsActivity : ComponentActivity() {
 @Composable
 private fun SettingsScreen(
     status: SettingsRuntimeStatus,
-    onRefresh: () -> Unit,
+    onBack: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onTestTick: (isBoundary: Boolean) -> Unit,
@@ -160,14 +158,9 @@ private fun SettingsScreen(
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
 
-    // Floating Liquid Glass title fades in cleanly as the large title scrolls away
-    val compactTitleAlpha by remember {
-        derivedStateOf {
-            val startPx = with(density) { 28.dp.toPx() }
-            val endPx = with(density) { 74.dp.toPx() }
-            ((scrollState.value - startPx) / (endPx - startPx)).coerceIn(0f, 1f)
-        }
-    }
+    val navFadeEndPx = with(density) { 44.dp.toPx() }
+    val titleFadeStartPx = with(density) { 26.dp.toPx() }
+    val titleFadeEndPx = with(density) { 62.dp.toPx() }
 
     val backdrop = rememberLayerBackdrop {
         drawRect(palette.groupedBackground)
@@ -176,242 +169,239 @@ private fun SettingsScreen(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val headerHeight = statusBarTop + 52.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.groupedBackground),
     ) {
-        // Real scrollable iOS Inset Grouped Settings list captured by LiquidGlass LayerBackdrop
-        Column(
+        // Viewport-bounded LayerBackdrop wrapping the scrollable list for optimal GPU cost
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(backdrop)
-                .verticalScroll(scrollState)
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = statusBarTop + 56.dp,
-                    bottom = navBarBottom + 36.dp,
-                ),
+                .layerBackdrop(backdrop),
         ) {
-            // Classic iOS Large Title
-            BasicText(
-                text = stringResource(R.string.shortcut_settings_short),
-                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 18.dp),
-                style = TextStyle(
-                    color = palette.primaryText,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp,
-                ),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = headerHeight + 4.dp,
+                        bottom = navBarBottom + 48.dp,
+                    ),
+            ) {
+                // Classic iOS Large Title
+                BasicText(
+                    text = stringResource(R.string.shortcut_settings_short),
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp),
+                    style = TextStyle(
+                        color = palette.primaryText,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp,
+                    ),
+                )
 
-            // Top App / About cell (matching iOS Settings top account card)
-            SettingsGroupCard(palette = palette) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppProfileIcon(modifier = Modifier.size(54.dp))
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        BasicText(
-                            text = stringResource(R.string.app_name),
-                            style = TextStyle(
-                                color = palette.primaryText,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.3).sp,
-                            ),
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        BasicText(
-                            text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 与 iDroid 配合使用",
-                            style = TextStyle(
-                                color = palette.secondaryText,
-                                fontSize = 13.sp,
-                            ),
-                        )
+                // Top App / About cell
+                SettingsGroupCard(palette = palette) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppProfileIcon(modifier = Modifier.size(54.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            BasicText(
+                                text = stringResource(R.string.app_name),
+                                style = TextStyle(
+                                    color = palette.primaryText,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            BasicText(
+                                text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 与 iDroid 配合使用",
+                                style = TextStyle(
+                                    color = palette.secondaryText,
+                                    fontSize = 13.sp,
+                                ),
+                            )
+                        }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Permissions section
+                SettingsSectionHeader(text = "权限", palette = palette)
+                SettingsGroupCard(palette = palette) {
+                    SettingsRow(
+                        title = "悬浮窗权限",
+                        value = if (status.overlayGranted) "已授权" else "未授权",
+                        valueColor = if (status.overlayGranted) palette.secondaryText else palette.orange,
+                        iconBackground = palette.blue,
+                        icon = { LayersIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
+                        showChevron = true,
+                        palette = palette,
+                        onClick = onOpenOverlaySettings,
+                    )
+                    SettingsSeparator(palette = palette, startIndent = 57.dp)
+                    SettingsRow(
+                        title = "无障碍服务",
+                        value = when {
+                            status.accessibilityEnabled && status.serviceRunning -> "运行中"
+                            status.accessibilityEnabled -> "已开启"
+                            else -> "未开启"
+                        },
+                        valueColor = when {
+                            status.accessibilityEnabled && status.serviceRunning -> palette.secondaryText
+                            status.accessibilityEnabled -> palette.blue
+                            else -> palette.orange
+                        },
+                        iconBackground = palette.green,
+                        icon = { AccessibilityIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
+                        showChevron = true,
+                        palette = palette,
+                        onClick = onOpenAccessibilitySettings,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Runtime status section
+                SettingsSectionHeader(text = "运行状态", palette = palette)
+                SettingsGroupCard(palette = palette) {
+                    SettingsRow(
+                        title = "iDroid 静默",
+                        value = if (status.silenced) "静默中" else "接管中",
+                        valueColor = if (status.silenced) palette.orange else palette.secondaryText,
+                        palette = palette,
+                    )
+                    SettingsSeparator(palette = palette)
+                    SettingsRow(
+                        title = "当前前台包",
+                        value = status.foregroundPackage,
+                        palette = palette,
+                    )
+                    SettingsSeparator(palette = palette)
+                    SettingsRow(
+                        title = "小白条反色",
+                        value = "${status.barStyle}（${status.luminanceText}）",
+                        palette = palette,
+                    )
+                    SettingsSeparator(palette = palette)
+                    SettingsRow(
+                        title = "背景模糊",
+                        value = status.blurStatus,
+                        palette = palette,
+                    )
+                    SettingsSeparator(palette = palette)
+                    SettingsRow(
+                        title = "马达能力",
+                        value = "vib=${status.hasVibrator} · amp=${status.hasAmplitude}",
+                        palette = palette,
+                    )
+                    SettingsSeparator(palette = palette)
+                    SettingsRow(
+                        title = "瞬态触感",
+                        value = "primTick=${status.hasTickPrimitive} · richTap=${status.hasRichTap}",
+                        palette = palette,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Haptics diagnostic section
+                SettingsSectionHeader(text = "震动诊断", palette = palette)
+                SettingsGroupCard(palette = palette) {
+                    SettingsRow(
+                        title = "测试常规步进 tick",
+                        value = "2ms 兜底",
+                        iconBackground = palette.indigo,
+                        icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
+                        showChevron = true,
+                        palette = palette,
+                        onClick = { onTestTick(false) },
+                    )
+                    SettingsSeparator(palette = palette, startIndent = 57.dp)
+                    SettingsRow(
+                        title = "测试到达边界 tick",
+                        value = "5ms 兜底",
+                        iconBackground = palette.orange,
+                        icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
+                        showChevron = true,
+                        palette = palette,
+                        onClick = { onTestTick(true) },
+                    )
+                }
+                SettingsSectionFooter(
+                    text = "优先调用 RichTap 瞬态波形；不可用时回退至对应时长短震。",
+                    palette = palette,
+                )
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                BasicText(
+                    text = stringResource(R.string.settings_about_tagline).replace("\n", " · "),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    style = TextStyle(
+                        color = palette.sectionHeaderText,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    ),
+                )
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Permissions section
-            SettingsSectionHeader(text = "权限", palette = palette)
-            SettingsGroupCard(palette = palette) {
-                SettingsRow(
-                    title = "悬浮窗权限",
-                    value = if (status.overlayGranted) "已授权" else "未授权",
-                    valueColor = if (status.overlayGranted) palette.secondaryText else palette.orange,
-                    iconBackground = palette.blue,
-                    icon = { LayersIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
-                    showChevron = true,
-                    palette = palette,
-                    onClick = onOpenOverlaySettings,
-                )
-                SettingsSeparator(palette = palette, startIndent = 57.dp)
-                SettingsRow(
-                    title = "无障碍服务",
-                    value = when {
-                        status.accessibilityEnabled && status.serviceRunning -> "运行中"
-                        status.accessibilityEnabled -> "已开启"
-                        else -> "未开启"
-                    },
-                    valueColor = when {
-                        status.accessibilityEnabled && status.serviceRunning -> palette.secondaryText
-                        status.accessibilityEnabled -> palette.blue
-                        else -> palette.orange
-                    },
-                    iconBackground = palette.green,
-                    icon = { AccessibilityIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
-                    showChevron = true,
-                    palette = palette,
-                    onClick = onOpenAccessibilitySettings,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Runtime status section
-            SettingsSectionHeader(text = "运行状态", palette = palette)
-            SettingsGroupCard(palette = palette) {
-                SettingsRow(
-                    title = "iDroid 静默",
-                    value = if (status.silenced) "静默中" else "接管中",
-                    valueColor = if (status.silenced) palette.orange else palette.secondaryText,
-                    palette = palette,
-                )
-                SettingsSeparator(palette = palette)
-                SettingsRow(
-                    title = "当前前台包",
-                    value = status.foregroundPackage,
-                    palette = palette,
-                )
-                SettingsSeparator(palette = palette)
-                SettingsRow(
-                    title = "小白条反色",
-                    value = "${status.barStyle}（${status.luminanceText}）",
-                    palette = palette,
-                )
-                SettingsSeparator(palette = palette)
-                SettingsRow(
-                    title = "背景模糊",
-                    value = status.blurStatus,
-                    palette = palette,
-                )
-                SettingsSeparator(palette = palette)
-                SettingsRow(
-                    title = "马达能力",
-                    value = "vib=${status.hasVibrator} · amp=${status.hasAmplitude}",
-                    palette = palette,
-                )
-                SettingsSeparator(palette = palette)
-                SettingsRow(
-                    title = "瞬态触感",
-                    value = "primTick=${status.hasTickPrimitive} · richTap=${status.hasRichTap}",
-                    palette = palette,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Haptics diagnostic section
-            SettingsSectionHeader(text = "震动诊断", palette = palette)
-            SettingsGroupCard(palette = palette) {
-                SettingsRow(
-                    title = "测试常规步进 tick",
-                    value = "2ms 兜底",
-                    iconBackground = palette.indigo,
-                    icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
-                    showChevron = true,
-                    palette = palette,
-                    onClick = { onTestTick(false) },
-                )
-                SettingsSeparator(palette = palette, startIndent = 57.dp)
-                SettingsRow(
-                    title = "测试到达边界 tick",
-                    value = "5ms 兜底",
-                    iconBackground = palette.orange,
-                    icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
-                    showChevron = true,
-                    palette = palette,
-                    onClick = { onTestTick(true) },
-                )
-            }
-            SettingsSectionFooter(
-                text = "优先调用 RichTap 瞬态波形；不可用时回退至对应时长短震。",
-                palette = palette,
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            BasicText(
-                text = stringResource(R.string.settings_about_tagline).replace("\n", " · "),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                style = TextStyle(
-                    color = palette.sectionHeaderText,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                ),
-            )
         }
 
-        // Subtle top fade mask under the floating Liquid Glass controls
-        Box(
+        // Full-width frosted iOS navigation bar (always mounted, alpha animated in graphicsLayer only)
+        FrostedNavBarSurface(
+            backdrop = backdrop,
+            palette = palette,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(statusBarTop + 56.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            palette.groupedBackground.copy(alpha = 0.86f),
-                            palette.groupedBackground.copy(alpha = 0.35f),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
+                .height(headerHeight)
+                .graphicsLayer {
+                    alpha = (scrollState.value / navFadeEndPx).coerceIn(0f, 1f)
+                },
         )
 
-        // Floating iOS 26/27 Liquid Glass navigation bar controls (refract content beneath!)
+        // Foreground header controls: left Liquid Glass back button + centered plain title
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = statusBarTop + 8.dp,
-                )
-                .height(44.dp),
+                .padding(top = statusBarTop)
+                .height(52.dp)
+                .padding(horizontal = 16.dp),
         ) {
-            if (compactTitleAlpha > 0.02f) {
-                LiquidGlassTitlePill(
-                    backdrop = backdrop,
-                    palette = palette,
-                    title = stringResource(R.string.shortcut_settings_short),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .graphicsLayer { alpha = compactTitleAlpha },
-                )
-            }
-
-            LiquidGlassCircleButton(
+            LiquidGlassBackButton(
                 backdrop = backdrop,
                 palette = palette,
-                onClick = onRefresh,
-                modifier = Modifier.align(Alignment.CenterEnd),
-                icon = {
-                    RefreshIcon(
-                        color = palette.primaryText,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+
+            BasicText(
+                text = stringResource(R.string.shortcut_settings_short),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        alpha = ((scrollState.value - titleFadeStartPx) / (titleFadeEndPx - titleFadeStartPx))
+                            .coerceIn(0f, 1f)
+                    },
+                style = TextStyle(
+                    color = palette.primaryText,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                ),
             )
         }
     }
