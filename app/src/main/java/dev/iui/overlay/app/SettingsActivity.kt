@@ -349,7 +349,7 @@ private fun SettingsScreen(
                 Spacer(modifier = Modifier.height(28.dp))
 
                 BasicText(
-                    text = stringResource(R.string.settings_about_tagline).replace("\n", " · "),
+                    text = "zhangtony239 · Apache 2.0",
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
