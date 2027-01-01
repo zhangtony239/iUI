@@ -42,7 +42,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-35 build-tools;35.0.0"
+          packages: "platforms;android-36 build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -70,7 +70,7 @@ jobs:
         run: |
           APK_FILE=$(ls ${{ steps.variant.outputs.apk_glob }} | head -n 1)
           echo "Inspecting signature for: $APK_FILE"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK_FILE"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_FILE"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

@@ -1,19 +1,52 @@
 package dev.iui.overlay.app
 
-import android.app.Activity
-import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
-import android.view.Gravity
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.iui.overlay.BuildConfig
 import dev.iui.overlay.R
 import dev.iui.overlay.core.IUIAccessibilityService
@@ -22,147 +55,74 @@ import dev.iui.overlay.core.RichTapHapticPlayer
 import dev.iui.overlay.ui.SystemBlurBridge
 import java.util.Locale
 
-/**
- * Settings screen opened via the long-press app icon shortcut ("设置").
- * Currently hosts an About placeholder along with compact live status lines
- * helpful during on-device GitHub Actions debugging.
- */
-class SettingsActivity : Activity() {
+@Immutable
+private data class SettingsRuntimeStatus(
+    val overlayGranted: Boolean = false,
+    val accessibilityEnabled: Boolean = false,
+    val serviceRunning: Boolean = false,
+    val silenced: Boolean = false,
+    val foregroundPackage: String = "—",
+    val luminanceText: String = "0.00",
+    val barStyle: String = "—",
+    val blurStatus: String = "—",
+    val hasVibrator: Boolean = false,
+    val hasAmplitude: Boolean = false,
+    val hasTickPrimitive: Boolean = false,
+    val hasRichTap: Boolean = false,
+)
 
-    private var statusTextView: TextView? = null
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+/**
+ * Clean iOS Settings-style screen with real Kyant0/AndroidLiquidGlass
+ * (`com.kyant.backdrop`) floating controls refracting the scrolling list.
+ */
+class SettingsActivity : ComponentActivity() {
+
+    private var runtimeStatus by mutableStateOf(SettingsRuntimeStatus())
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val bgColor = if (isNight) Color.parseColor("#FF0B0D12") else Color.parseColor("#FFF4F5F8")
-        val cardColor = if (isNight) Color.parseColor("#FF171A23") else Color.WHITE
-        val primaryText = if (isNight) Color.parseColor("#FFF3F4F6") else Color.parseColor("#FF111827")
-        val secondaryText = if (isNight) Color.parseColor("#FF9CA3AF") else Color.parseColor("#FF6B7280")
-        val accent = Color.parseColor("#FF3B82F6")
+        runtimeStatus = readRuntimeStatus()
 
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(48), dp(20), dp(36))
+        setContent {
+            SettingsScreen(
+                status = runtimeStatus,
+                onRefresh = { runtimeStatus = readRuntimeStatus() },
+                onOpenOverlaySettings = { PermissionsHelper.openOverlaySettings(this) },
+                onOpenAccessibilitySettings = { PermissionsHelper.openAccessibilitySettings(this) },
+                onTestTick = { isBoundary -> runHapticDiagnostic(isBoundary) },
+            )
         }
-
-        container.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 30f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(primaryText)
-        })
-
-        container.addView(TextView(this).apply {
-            text = getString(R.string.shortcut_settings_short)
-            textSize = 14f
-            setTextColor(secondaryText)
-            setPadding(0, dp(2), 0, dp(24))
-        })
-
-        // Placeholder "关于" card
-        container.addView(buildCard(cardColor).apply {
-            addView(TextView(this@SettingsActivity).apply {
-                text = getString(R.string.settings_about_title)
-                textSize = 13f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setTextColor(accent)
-            })
-            addView(TextView(this@SettingsActivity).apply {
-                text = "iUI  v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-                textSize = 18f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setTextColor(primaryText)
-                setPadding(0, dp(8), 0, dp(6))
-            })
-            addView(TextView(this@SettingsActivity).apply {
-                text = getString(R.string.settings_about_tagline)
-                textSize = 13.5f
-                setTextColor(secondaryText)
-                setLineSpacing(dp(2).toFloat(), 1.0f)
-            })
-        })
-
-        container.addView(spacer(14))
-
-        // Compact live debug status card
-        val statusCard = buildCard(cardColor)
-        statusCard.addView(TextView(this).apply {
-            text = "运行状态"
-            textSize = 13f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(accent)
-        })
-        val sText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(secondaryText)
-            setPadding(0, dp(8), 0, 0)
-            setLineSpacing(dp(4).toFloat(), 1.0f)
-        }
-        statusTextView = sText
-        statusCard.addView(sText)
-        container.addView(statusCard)
-
-        container.addView(spacer(14))
-
-        // Quick permission links
-        val actionsCard = buildCard(cardColor)
-        actionsCard.addView(buildActionLink("管理悬浮窗权限", primaryText) {
-            PermissionsHelper.openOverlaySettings(this)
-        })
-        actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("管理无障碍服务", primaryText) {
-            PermissionsHelper.openAccessibilitySettings(this)
-        })
-        actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试常规步进 tick（RichTap 瞬态 / 兜底 2ms）", accent) {
-            runHapticDiagnostic(isBoundary = false)
-        })
-        actionsCard.addView(divider(isNight))
-        actionsCard.addView(buildActionLink("测试到达边界 tick（RichTap 瞬态 / 兜底 5ms）", accent) {
-            runHapticDiagnostic(isBoundary = true)
-        })
-        container.addView(actionsCard)
-
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(bgColor)
-            addView(container)
-        }
-        setContentView(scroll)
     }
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
+        runtimeStatus = readRuntimeStatus()
     }
 
-    private fun refreshStatus() {
-        val overlayOk = PermissionsHelper.hasOverlayPermission(this)
-        val a11yOk = PermissionsHelper.hasAccessibilityPermission(this)
-        val running = IUIAccessibilityService.isRunning
-        val silenced = IUIAccessibilityService.isSilenced
-        val pkg = IUIAccessibilityService.currentForegroundPackage.ifEmpty { "—" }
-        val lum = String.format(Locale.US, "%.2f", IUIAccessibilityService.lastLuminance)
-        val barStyle = if (IUIAccessibilityService.isLightBackground) "深色条（浅底）" else "浅色条（深底）"
-
+    private fun readRuntimeStatus(): SettingsRuntimeStatus {
         val vib = getSystemService(VibratorManager::class.java)?.defaultVibrator
         val hasVib = vib?.hasVibrator() == true
         val hasAmp = vib?.hasAmplitudeControl() == true
-        val hasTickPrim = vib?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+        val hasTickPrim = vib?.areAllPrimitivesSupported(
+            VibrationEffect.Composition.PRIMITIVE_TICK,
+        ) == true
 
-        val hasRichTap = RichTapHapticPlayer.isAvailable()
-
-        statusTextView?.text = buildString {
-            appendLine("悬浮窗权限：${if (overlayOk) "已授权" else "未授权"}")
-            appendLine("无障碍服务：${if (a11yOk) "已开启" else "未开启"}（运行中：${if (running) "是" else "否"}）")
-            appendLine("当前前台包：$pkg")
-            appendLine("iDroid 静默：${if (silenced) "静默中" else "接管中"}")
-            appendLine("小白条反色：$barStyle（亮度 $lum）")
-            appendLine("背景模糊：${SystemBlurBridge.lastStatus}")
-            append("马达能力：vib=$hasVib amp=$hasAmp primTick=$hasTickPrim richTap=$hasRichTap")
-        }
+        return SettingsRuntimeStatus(
+            overlayGranted = PermissionsHelper.hasOverlayPermission(this),
+            accessibilityEnabled = PermissionsHelper.hasAccessibilityPermission(this),
+            serviceRunning = IUIAccessibilityService.isRunning,
+            silenced = IUIAccessibilityService.isSilenced,
+            foregroundPackage = IUIAccessibilityService.currentForegroundPackage.ifEmpty { "—" },
+            luminanceText = String.format(Locale.US, "%.2f", IUIAccessibilityService.lastLuminance),
+            barStyle = if (IUIAccessibilityService.isLightBackground) "深色条（浅底）" else "浅色条（深底）",
+            blurStatus = SystemBlurBridge.lastStatus,
+            hasVibrator = hasVib,
+            hasAmplitude = hasAmp,
+            hasTickPrimitive = hasTickPrim,
+            hasRichTap = RichTapHapticPlayer.isAvailable(),
+        )
     }
 
     private fun runHapticDiagnostic(isBoundary: Boolean) {
@@ -185,44 +145,273 @@ class SettingsActivity : Activity() {
         }
         runCatching { vib.vibrate(effect, attrs) }
     }
+}
 
-    private fun divider(isNight: Boolean): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
-                topMargin = dp(10)
-                bottomMargin = dp(10)
+@Composable
+private fun SettingsScreen(
+    status: SettingsRuntimeStatus,
+    onRefresh: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onTestTick: (isBoundary: Boolean) -> Unit,
+) {
+    val isDark = isSystemInDarkTheme()
+    val palette = rememberIOSSettingsPalette(isDark)
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+
+    // Floating Liquid Glass title fades in cleanly as the large title scrolls away
+    val compactTitleAlpha by remember {
+        derivedStateOf {
+            val startPx = with(density) { 28.dp.toPx() }
+            val endPx = with(density) { 74.dp.toPx() }
+            ((scrollState.value - startPx) / (endPx - startPx)).coerceIn(0f, 1f)
+        }
+    }
+
+    val backdrop = rememberLayerBackdrop {
+        drawRect(palette.groupedBackground)
+        drawContent()
+    }
+
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.groupedBackground),
+    ) {
+        // Real scrollable iOS Inset Grouped Settings list captured by LiquidGlass LayerBackdrop
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+                .verticalScroll(scrollState)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 56.dp,
+                    bottom = navBarBottom + 36.dp,
+                ),
+        ) {
+            // Classic iOS Large Title
+            BasicText(
+                text = stringResource(R.string.shortcut_settings_short),
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 18.dp),
+                style = TextStyle(
+                    color = palette.primaryText,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                ),
+            )
+
+            // Top App / About cell (matching iOS Settings top account card)
+            SettingsGroupCard(palette = palette) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppProfileIcon(modifier = Modifier.size(54.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        BasicText(
+                            text = stringResource(R.string.app_name),
+                            style = TextStyle(
+                                color = palette.primaryText,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp,
+                            ),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        BasicText(
+                            text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 与 iDroid 配合使用",
+                            style = TextStyle(
+                                color = palette.secondaryText,
+                                fontSize = 13.sp,
+                            ),
+                        )
+                    }
+                }
             }
-            setBackgroundColor(if (isNight) Color.parseColor("#22FFFFFF") else Color.parseColor("#14000000"))
-        }
-    }
 
-    private fun buildCard(cardColor: Int): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(cardColor)
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Permissions section
+            SettingsSectionHeader(text = "权限", palette = palette)
+            SettingsGroupCard(palette = palette) {
+                SettingsRow(
+                    title = "悬浮窗权限",
+                    value = if (status.overlayGranted) "已授权" else "未授权",
+                    valueColor = if (status.overlayGranted) palette.secondaryText else palette.orange,
+                    iconBackground = palette.blue,
+                    icon = { LayersIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
+                    showChevron = true,
+                    palette = palette,
+                    onClick = onOpenOverlaySettings,
+                )
+                SettingsSeparator(palette = palette, startIndent = 57.dp)
+                SettingsRow(
+                    title = "无障碍服务",
+                    value = when {
+                        status.accessibilityEnabled && status.serviceRunning -> "运行中"
+                        status.accessibilityEnabled -> "已开启"
+                        else -> "未开启"
+                    },
+                    valueColor = when {
+                        status.accessibilityEnabled && status.serviceRunning -> palette.secondaryText
+                        status.accessibilityEnabled -> palette.blue
+                        else -> palette.orange
+                    },
+                    iconBackground = palette.green,
+                    icon = { AccessibilityIcon(color = Color.White, modifier = Modifier.size(17.dp)) },
+                    showChevron = true,
+                    palette = palette,
+                    onClick = onOpenAccessibilitySettings,
+                )
             }
-        }
-    }
 
-    private fun buildActionLink(label: String, textColor: Int, onClick: (View) -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            textSize = 15f
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(textColor)
-            setPadding(0, dp(4), 0, dp(4))
-            setOnClickListener { view -> onClick(view) }
-        }
-    }
+            Spacer(modifier = Modifier.height(24.dp))
 
-    private fun spacer(heightDp: Int): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(heightDp)
+            // Runtime status section
+            SettingsSectionHeader(text = "运行状态", palette = palette)
+            SettingsGroupCard(palette = palette) {
+                SettingsRow(
+                    title = "iDroid 静默",
+                    value = if (status.silenced) "静默中" else "接管中",
+                    valueColor = if (status.silenced) palette.orange else palette.secondaryText,
+                    palette = palette,
+                )
+                SettingsSeparator(palette = palette)
+                SettingsRow(
+                    title = "当前前台包",
+                    value = status.foregroundPackage,
+                    palette = palette,
+                )
+                SettingsSeparator(palette = palette)
+                SettingsRow(
+                    title = "小白条反色",
+                    value = "${status.barStyle}（${status.luminanceText}）",
+                    palette = palette,
+                )
+                SettingsSeparator(palette = palette)
+                SettingsRow(
+                    title = "背景模糊",
+                    value = status.blurStatus,
+                    palette = palette,
+                )
+                SettingsSeparator(palette = palette)
+                SettingsRow(
+                    title = "马达能力",
+                    value = "vib=${status.hasVibrator} · amp=${status.hasAmplitude}",
+                    palette = palette,
+                )
+                SettingsSeparator(palette = palette)
+                SettingsRow(
+                    title = "瞬态触感",
+                    value = "primTick=${status.hasTickPrimitive} · richTap=${status.hasRichTap}",
+                    palette = palette,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Haptics diagnostic section
+            SettingsSectionHeader(text = "震动诊断", palette = palette)
+            SettingsGroupCard(palette = palette) {
+                SettingsRow(
+                    title = "测试常规步进 tick",
+                    value = "2ms 兜底",
+                    iconBackground = palette.indigo,
+                    icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
+                    showChevron = true,
+                    palette = palette,
+                    onClick = { onTestTick(false) },
+                )
+                SettingsSeparator(palette = palette, startIndent = 57.dp)
+                SettingsRow(
+                    title = "测试到达边界 tick",
+                    value = "5ms 兜底",
+                    iconBackground = palette.orange,
+                    icon = { HapticWaveIcon(color = Color.White, modifier = Modifier.size(16.dp)) },
+                    showChevron = true,
+                    palette = palette,
+                    onClick = { onTestTick(true) },
+                )
+            }
+            SettingsSectionFooter(
+                text = "优先调用 RichTap 瞬态波形；不可用时回退至对应时长短震。",
+                palette = palette,
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            BasicText(
+                text = stringResource(R.string.settings_about_tagline).replace("\n", " · "),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                style = TextStyle(
+                    color = palette.sectionHeaderText,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+        }
+
+        // Subtle top fade mask under the floating Liquid Glass controls
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(statusBarTop + 56.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.groupedBackground.copy(alpha = 0.86f),
+                            palette.groupedBackground.copy(alpha = 0.35f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        // Floating iOS 26/27 Liquid Glass navigation bar controls (refract content beneath!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 8.dp,
+                )
+                .height(44.dp),
+        ) {
+            if (compactTitleAlpha > 0.02f) {
+                LiquidGlassTitlePill(
+                    backdrop = backdrop,
+                    palette = palette,
+                    title = stringResource(R.string.shortcut_settings_short),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer { alpha = compactTitleAlpha },
+                )
+            }
+
+            LiquidGlassCircleButton(
+                backdrop = backdrop,
+                palette = palette,
+                onClick = onRefresh,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                icon = {
+                    RefreshIcon(
+                        color = palette.primaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
             )
         }
     }
