@@ -82,10 +82,15 @@ class VolumeHudStateMachine(
         private const val WIDE_RETRACT_Z_POWER = 1.5f
         private const val WIDE_CX_Z_EXP = TAU_WIDE_Z_IN / TAU_WIDE_CX_IN
 
-        // Continuous 120Hz hold sweep speed matched to VolumeController's 1/16 step per 40ms
-        // so the liquid fill glides steadily without 40ms discrete step-surge-brake pulses.
-        private const val HOLD_SWEEP_SPEED = 1.5625f
-        private const val HOLD_SWEEP_MAX_DRIFT = 0.125f
+        // Continuous 120Hz hold sweep ramp & critically damped spring fitted from 120fps
+        // 0to100_20261231_082146.mp4 (RMSE = 0.00240 vs 0.02533 for hard-stop linear):
+        // - Cruise speed: 1.48 /s (~676ms full 0 <-> 100%, down video: 1.44 /s)
+        // - Soft-landing spring: ω = 24 rad/s (k = 576, ζ = 1.0) cushions ~130ms into 0% / 100%
+        // - Steady-state lag behind ramp is 2v/ω ≈ 0.123, so drift guard allows ±0.18 around IPC target
+        private const val HOLD_SWEEP_SPEED = 1.48f
+        private const val HOLD_SWEEP_MAX_DRIFT = 0.18f
+        private const val FILL_SPRING_K = 576f
+        private const val FILL_SPRING_ZETA = 1.0f
 
         private const val SETTLE_EPS = 0.0015f
     }
@@ -133,13 +138,14 @@ class VolumeHudStateMachine(
     val centerX = SpringValue(hiddenCenterX, stiffness = 420f, dampingRatio = 0.90f)
     val offsetY = SpringValue(0f, stiffness = 420f, dampingRatio = 0.90f)
 
-    // Smooth liquid fill tracking 42ms/step continuous 630ms sweep
-    val fill = SpringValue(0.5f, stiffness = 780f, dampingRatio = 0.97f, epsilon = 0.0005f)
+    // Smooth liquid fill: critically damped ω=24 rad/s spring chasing clamped 1.48/s ramp
+    val fill = SpringValue(0.5f, stiffness = FILL_SPRING_K, dampingRatio = FILL_SPRING_ZETA, epsilon = 0.0005f)
     val alpha = SpringValue(0f, stiffness = 360f, dampingRatio = 0.95f)
     val highlight = SpringValue(0f, stiffness = 300f, dampingRatio = 0.92f)
 
-    // Continuous hold sweep direction (+1 up, -1 down, 0 idle) & latest AudioManager target
+    // Continuous hold sweep direction (+1 up, -1 down, 0 idle), virtual ramp target & latest AudioManager target
     private var holdSweepDir: Int = 0
+    private var holdSweepTarget: Float = 0.5f
     private var lastVolumeTarget: Float = 0.5f
 
     // Direct exponential strain: +1 = max UP hold, -1 = max DOWN hold, 0 = relaxed (hardware keys)
@@ -237,6 +243,7 @@ class VolumeHudStateMachine(
 
         if (wasHidden) {
             holdSweepDir = 0
+            holdSweepTarget = normalizedVolume
             fill.snapTo(normalizedVolume)
             onTouchabilityChanged(true)
             if (isNarrowRetracting) {
@@ -256,16 +263,21 @@ class VolumeHudStateMachine(
             alpha.snapTo(1f)
         } else {
             if (isHoldRepeat && !hitBoundary && !hitEnd && mode != Mode.DRAGGING) {
-                holdSweepDir = if (isUp) 1 else -1
-                // Gently prevent runaway drift if IPC stalls or external volume jumps
-                val drift = fill.value - normalizedVolume
+                val nextDir = if (isUp) 1 else -1
+                if (holdSweepDir != nextDir) {
+                    holdSweepDir = nextDir
+                    holdSweepTarget = fill.value
+                }
+                // Keep virtual ramp loosely aligned to AudioManager IPC without fighting spring lag
+                val drift = holdSweepTarget - normalizedVolume
                 if (drift > HOLD_SWEEP_MAX_DRIFT) {
-                    fill.value = normalizedVolume + HOLD_SWEEP_MAX_DRIFT
+                    holdSweepTarget = normalizedVolume + HOLD_SWEEP_MAX_DRIFT
                 } else if (drift < -HOLD_SWEEP_MAX_DRIFT) {
-                    fill.value = normalizedVolume - HOLD_SWEEP_MAX_DRIFT
+                    holdSweepTarget = normalizedVolume - HOLD_SWEEP_MAX_DRIFT
                 }
             } else {
                 holdSweepDir = 0
+                holdSweepTarget = normalizedVolume
                 fill.target = normalizedVolume
             }
             if (mode != Mode.WIDE) {
@@ -294,6 +306,7 @@ class VolumeHudStateMachine(
         holdingIsUp = isUp
         if (!hitBoundaryNow && mode != Mode.DRAGGING) {
             holdSweepDir = if (isUp) 1 else -1
+            holdSweepTarget = fill.value
         }
         if (isUp) {
             onMaskTargetsChanged(maskMaxDepthPx, 0f)
@@ -476,16 +489,12 @@ class VolumeHudStateMachine(
         var moving = false
 
         if (holdSweepDir != 0 && mode != Mode.HIDDEN && mode != Mode.DRAGGING) {
-            val nextFill = (fill.value + holdSweepDir * HOLD_SWEEP_SPEED * dt).coerceIn(0f, 1f)
-            fill.value = nextFill
-            fill.target = nextFill
-            fill.velocity = holdSweepDir * HOLD_SWEEP_SPEED
-            if ((holdSweepDir > 0 && nextFill >= 1f) || (holdSweepDir < 0 && nextFill <= 0f)) {
+            holdSweepTarget = (holdSweepTarget + holdSweepDir * HOLD_SWEEP_SPEED * dt).coerceIn(0f, 1f)
+            fill.target = holdSweepTarget
+            if ((holdSweepDir > 0 && holdSweepTarget >= 1f) || (holdSweepDir < 0 && holdSweepTarget <= 0f)) {
                 holdSweepDir = 0
-                fill.velocity = 0f
-            } else {
-                moving = true
             }
+            moving = fill.step(dt) || true
         } else {
             moving = fill.step(dt) || moving
         }

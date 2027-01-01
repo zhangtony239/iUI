@@ -34,9 +34,12 @@ class SpeakerIconRenderer {
         private const val WAVE2_THRESHOLD = 1f / 3f
         private const val WAVE3_THRESHOLD = 2f / 3f
 
-        // Animation durations (seconds) measured from 120fps video
-        private const val WAVE_DURATION_S = 0.155f
-        private const val SLASH_DURATION_S = 0.210f
+        // Animation durations (seconds) curve-fitted from 120fps speaker_icon capture:
+        // - Wave 2 sp_L glide: easeOutQuad 0.310s (RMSE = 0.0200)
+        // - Wave 3 sp_L glide: easeOutQuad 0.300s (RMSE = 0.0174)
+        // - Slash retract/draw: easeOutQuad ~0.235s
+        private const val WAVE_DURATION_S = 0.305f
+        private const val SLASH_DURATION_S = 0.235f
 
         // Measured SF Symbol normalized dimensions (H = full speaker cone height)
         private const val BODY_LEFT = -0.688f
@@ -133,10 +136,10 @@ class SpeakerIconRenderer {
         if (clampedAlpha <= 0.015f || bodyHeightPx <= 1f) return
 
         val h = bodyHeightPx
-        val w1 = easeOutCubic(wave1P)
-        val w2 = easeOutCubic(wave2P)
-        val w3 = easeOutCubic(wave3P)
-        val sl = easeInOutCubic(slashP)
+        val w1 = easeOutQuad(wave1P)
+        val w2 = easeOutQuad(wave2P)
+        val w3 = easeOutQuad(wave3P)
+        val sl = easeOutQuad(slashP)
 
         // Dynamic auto-centering bounds matching real iOS horizontal shift per wave
         val tlX = SLASH_CROSS_X - SLASH_HALF_SPAN
@@ -216,8 +219,8 @@ class SpeakerIconRenderer {
         hudAlpha: Float
     ) {
         if (easedProgress <= 0.01f) return
-        val fade = smoothstep(0.0f, 0.55f, easedProgress)
-        val alphaInt = (hudAlpha * fade * BODY_BASE_ALPHA).toInt().coerceIn(0, 255)
+        // Real iOS waves fade in smoothly across the entire ~305ms expansion (no premature alpha pop)
+        val alphaInt = (hudAlpha * easedProgress * BODY_BASE_ALPHA).toInt().coerceIn(0, 255)
         if (alphaInt <= 1) return
 
         val halfSweep = WAVE_HALF_SWEEP_DEG * easedProgress
@@ -297,23 +300,8 @@ class SpeakerIconRenderer {
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-    private fun easeOutCubic(t: Float): Float {
+    private fun easeOutQuad(t: Float): Float {
         val u = 1f - t.coerceIn(0f, 1f)
-        return 1f - u * u * u
-    }
-
-    private fun easeInOutCubic(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        return if (x < 0.5f) {
-            4f * x * x * x
-        } else {
-            val u = -2f * x + 2f
-            1f - (u * u * u) * 0.5f
-        }
-    }
-
-    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
-        val t = ((x - edge0) / (edge1 - edge0).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
+        return 1f - u * u
     }
 }

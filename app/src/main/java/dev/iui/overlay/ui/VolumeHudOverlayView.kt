@@ -164,13 +164,13 @@ class VolumeHudOverlayView(
         lastFrameNanos = frameTimeNanos
 
         val stateMoving = stateMachine.stepAll(dt)
-        val iconTargetFill = stateMachine.fill.target
+        val iconFill = stateMachine.fill.value
         val iconMoving = if (speakerNeedsSnap && stateMachine.alpha.value > 0.003f) {
-            speakerIcon.snapToFill(iconTargetFill)
+            speakerIcon.snapToFill(iconFill)
             speakerNeedsSnap = false
             false
         } else if (stateMachine.alpha.value > 0.003f) {
-            speakerIcon.step(dt, iconTargetFill)
+            speakerIcon.step(dt, iconFill)
         } else {
             speakerNeedsSnap = true
             false
@@ -319,7 +319,7 @@ class VolumeHudOverlayView(
         val iconCenterY = centerY + h * 0.5f - w * 0.49f
 
         if (speakerNeedsSnap) {
-            speakerIcon.snapToFill(stateMachine.fill.target)
+            speakerIcon.snapToFill(stateMachine.fill.value)
             speakerNeedsSnap = false
         }
         speakerIcon.draw(canvas, centerX, iconCenterY, bodyH, glyphAlpha)
